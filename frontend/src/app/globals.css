@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f7f4ec;
+  --paper: #fffdf7;
+  --ink: #28332d;
+  --muted: #657069;
+  --line: #deddd3;
+  --accent: #ebbd4a;
+  --accent-dark: #8a6512;
+  --accent-soft: #f7df9e;
+  --sage-soft: #dbe7dc;
+  --sage-dark: #47634d;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--ink);
+  --font-sans: "Avenir Next", Avenir, "Hiragino Kaku Gothic ProN", "Yu Gothic",
+    system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--background);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+mark {
+  margin-inline: 0.08em;
+  border-radius: 0.2em;
+  background: linear-gradient(
+    transparent 18%,
+    color-mix(in srgb, var(--accent) 70%, transparent) 18%,
+    color-mix(in srgb, var(--accent) 70%, transparent) 88%,
+    transparent 88%
+  );
+  color: inherit;
+  padding-inline: 0.08em;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
