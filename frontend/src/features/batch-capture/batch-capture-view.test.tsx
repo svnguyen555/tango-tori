@@ -1,0 +1,146 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { MAX_IMAGE_SIZE_BYTES } from "@/lib/image-validation";
+
+import { BatchCaptureView } from "./batch-capture-view";
+
+const createObjectUrl = vi.fn<(file: Blob) => string>();
+const revokeObjectUrl = vi.fn<(url: string) => void>();
+
+function createImageFile(name: string, type = "image/jpeg", size = 1024): File {
+  const file = new File(["image"], name, { type });
+  Object.defineProperty(file, "size", { value: size });
+  return file;
+}
+
+function getFileInput(): HTMLInputElement {
+  return screen.getByLabelText(/select photos/i);
+}
+
+function getSelectedImageNames(): string[] {
+  const selectedPagesHeading = screen.getByRole("heading", { name: "Selected pages" });
+  const selectedPagesSection = selectedPagesHeading.closest("section");
+
+  if (!selectedPagesSection) {
+    throw new Error("Selected pages section was not found.");
+  }
+
+  return within(selectedPagesSection)
+    .getAllByRole("listitem")
+    .map((listItem) => within(listItem).getByTitle(/\.(jpg|png)$/i).textContent ?? "");
+}
+
+beforeEach(() => {
+  createObjectUrl.mockReset();
+  revokeObjectUrl.mockReset();
+  createObjectUrl.mockImplementation((file) => `blob:${(file as File).name}`);
+
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    value: createObjectUrl,
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    value: revokeObjectUrl,
+  });
+});
+
+describe("BatchCaptureView", () => {
+  it("starts with an empty local batch and disabled extraction", () => {
+    render(<BatchCaptureView />);
+
+    expect(screen.getByRole("heading", { name: "No page photos selected yet" })).toBeVisible();
+    expect(screen.getByText("0", { selector: "p" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Extract highlighted words" })).toBeDisabled();
+    expect(screen.getByText(/selected files have not left this browser/i)).toBeVisible();
+  });
+
+  it("selects multiple images and displays them in selection order", async () => {
+    const user = userEvent.setup();
+    render(<BatchCaptureView />);
+    const files = [createImageFile("page-one.jpg"), createImageFile("page-two.png", "image/png")];
+
+    await user.upload(getFileInput(), files);
+
+    expect(getSelectedImageNames()).toEqual(["page-one.jpg", "page-two.png"]);
+    expect(screen.getByText("2 of 10")).toBeVisible();
+    expect(createObjectUrl).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows selected images to be reordered with accessible buttons", async () => {
+    const user = userEvent.setup();
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), [
+      createImageFile("page-one.jpg"),
+      createImageFile("page-two.jpg"),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Move page-two.jpg up" }));
+
+    expect(getSelectedImageNames()).toEqual(["page-two.jpg", "page-one.jpg"]);
+    expect(screen.getByRole("button", { name: "Move page-two.jpg up" })).toBeDisabled();
+  });
+
+  it("removes an image and releases its local preview URL", async () => {
+    const user = userEvent.setup();
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+
+    expect(screen.queryByText("page-one.jpg")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "No page photos selected yet" })).toBeVisible();
+    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:page-one.jpg");
+  });
+
+  it("shows recoverable validation feedback without rejecting valid files", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    render(<BatchCaptureView />);
+    const oversizedImage = createImageFile(
+      "large-page.jpg",
+      "image/jpeg",
+      MAX_IMAGE_SIZE_BYTES + 1,
+    );
+
+    await user.upload(getFileInput(), [
+      createImageFile("page-one.jpg"),
+      createImageFile("notes.txt", "text/plain"),
+      oversizedImage,
+    ]);
+
+    expect(screen.getByText("page-one.jpg")).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("notes.txt is not a supported image");
+    expect(screen.getByRole("alert")).toHaveTextContent("large-page.jpg is larger than 15 MiB");
+
+    await user.click(screen.getByRole("button", { name: "Dismiss image selection errors" }));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps a selected file when its browser preview cannot be displayed", async () => {
+    const user = userEvent.setup();
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+
+    fireEvent.error(screen.getByRole("img", { name: "Preview of page-one.jpg" }));
+
+    expect(screen.getByText("Preview unavailable. The file remains selected.")).toBeVisible();
+    expect(screen.getByText("page-one.jpg")).toBeVisible();
+  });
+
+  it("releases remaining preview URLs when the workflow unmounts", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<BatchCaptureView />);
+    await user.upload(getFileInput(), [
+      createImageFile("page-one.jpg"),
+      createImageFile("page-two.jpg"),
+    ]);
+
+    unmount();
+
+    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:page-one.jpg");
+    expect(revokeObjectUrl).toHaveBeenCalledWith("blob:page-two.jpg");
+  });
+});

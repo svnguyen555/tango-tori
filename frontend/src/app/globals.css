@@ -4,13 +4,19 @@
   --background: #f7f4ec;
   --paper: #fffdf7;
   --ink: #28332d;
+  --ink-soft: #35433b;
   --muted: #657069;
   --line: #deddd3;
+  --line-strong: #c5c7bb;
   --accent: #ebbd4a;
   --accent-dark: #8a6512;
   --accent-soft: #f7df9e;
   --sage-soft: #dbe7dc;
   --sage-dark: #47634d;
+  --error: #8c3e36;
+  --error-line: #e3b9b3;
+  --error-soft: #f9e9e6;
+  --error-soft-strong: #f4d9d4;
 }
 
 @theme inline {

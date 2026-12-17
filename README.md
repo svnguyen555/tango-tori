@@ -97,12 +97,13 @@ Project conventions are documented in:
 - `.clinerules/code-style.md` — code, API, accessibility, and visual conventions
 - `.clinerules/testing.md` — test levels, naming, fixtures, mocking, and validation
 
-The frontend test runner will be added with the first interactive feature rather than adding unused dependencies during the foundation phase.
+Frontend component tests use Vitest, React Testing Library, and `@testing-library/user-event`.
 
 Frontend:
 
 ```powershell
 cd frontend
+npm run test
 npm run lint
 npm run typecheck
 npm run build
