@@ -14,6 +14,41 @@ This document defines the default conventions for new Tango Tori code. Follow au
 - Write comments to explain intent, constraints, or non-obvious tradeoffs—not to restate the code.
 - Use UTF-8 and preserve Japanese text directly rather than replacing it with escaped Unicode.
 
+## File description comments
+
+- Every new human-authored file that supports comments must begin with a short description of what the file is for.
+- Write the description in plain language that a college-level software development student can understand without needing detailed project knowledge.
+- Keep the description brief—normally one sentence and no more than two short sentences.
+- Describe the file's responsibility, not a line-by-line summary of its implementation.
+- Keep the description accurate when the file's primary responsibility changes.
+- Place the description before imports and ordinary code. If a file format requires a shebang, encoding declaration, framework directive, or other syntax to appear first, place the description immediately after that required syntax.
+- A Python module docstring at the beginning of a file satisfies this requirement.
+- Use the file format's normal comment syntax. Examples:
+
+```tsx
+/** Provides the mobile interface for selecting and organizing page photos. */
+```
+
+```python
+"""Defines API routes for checking the backend service's health."""
+```
+
+```css
+/* Defines shared visual tokens and global styles for the frontend. */
+```
+
+```toml
+# Configures backend dependencies and Python development tools.
+```
+
+```markdown
+<!-- Explains how to set up and work with the Tango Tori repository. -->
+```
+
+- Do not add comments to formats that do not support them, such as strict JSON. Use a clear filename and surrounding documentation instead.
+- Do not manually edit generated files, lockfiles, framework-generated declarations, binary assets, or third-party files merely to add a description.
+- Test files must describe the behavior or module they verify, not simply state that they contain tests.
+
 ## Naming
 
 Use names that reflect domain concepts from the project brief.

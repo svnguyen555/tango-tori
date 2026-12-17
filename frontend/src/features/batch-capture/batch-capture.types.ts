@@ -1,6 +1,6 @@
 export type BatchImagePreviewStatus = "ready" | "unavailable";
 
-export type BatchImage = {
+export type SelectedBatchImage = {
   id: string;
   file: File;
   previewUrl: string;

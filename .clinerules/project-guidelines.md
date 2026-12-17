@@ -16,6 +16,7 @@ These guidelines define product and architecture boundaries. Also follow:
 ## Architecture
 
 - Keep `frontend/` and `backend/` independently runnable.
+- Begin every new human-authored file that supports comments with the plain-language file description required by `code-style.md`.
 - Use versioned API routes under `/api/v1` and document request/response contracts.
 - Keep highlight detection, OCR, sentence extraction, dictionary lookup, and Anki export in separate backend modules.
 - Process images independently before aggregating results at the batch level.

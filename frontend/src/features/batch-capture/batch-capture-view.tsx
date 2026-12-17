@@ -5,11 +5,15 @@ import { useEffect, useRef, useState } from "react";
 import { MAX_BATCH_IMAGES, validateImageSelection } from "@/lib/image-validation";
 
 import { BatchImagePicker } from "./batch-image-picker";
-import type { BatchImage, ImageValidationError } from "./batch-capture.types";
+import type { ImageValidationError, SelectedBatchImage } from "./batch-capture.types";
 import { BatchSummary } from "./batch-summary";
 import { SelectedImageCard } from "./selected-image-card";
 
-function moveImage(batchImages: BatchImage[], imageId: string, offset: -1 | 1): BatchImage[] {
+function moveImage(
+  batchImages: SelectedBatchImage[],
+  imageId: string,
+  offset: -1 | 1,
+): SelectedBatchImage[] {
   const currentIndex = batchImages.findIndex((batchImage) => batchImage.id === imageId);
   const targetIndex = currentIndex + offset;
 
@@ -30,7 +34,7 @@ function createImageId(): string {
 }
 
 export function BatchCaptureView() {
-  const [batchImages, setBatchImages] = useState<BatchImage[]>([]);
+  const [batchImages, setBatchImages] = useState<SelectedBatchImage[]>([]);
   const [validationErrors, setValidationErrors] = useState<ImageValidationError[]>([]);
   const previewUrlsRef = useRef(new Set<string>());
 

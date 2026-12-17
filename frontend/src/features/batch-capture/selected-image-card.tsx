@@ -1,10 +1,10 @@
 import Image from "next/image";
 import type { ReactNode } from "react";
 
-import type { BatchImage } from "./batch-capture.types";
+import type { SelectedBatchImage } from "./batch-capture.types";
 
 type SelectedImageCardProps = {
-  batchImage: BatchImage;
+  batchImage: SelectedBatchImage;
   index: number;
   imageCount: number;
   onMoveDown: (imageId: string) => void;
