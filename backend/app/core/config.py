@@ -17,6 +17,12 @@ class Settings(BaseSettings):
     app_debug: bool = False
     api_v1_prefix: str = "/api/v1"
     cors_origins: list[str] = ["http://localhost:3000"]
+    highlight_hue_min: int = 18
+    highlight_hue_max: int = 42
+    highlight_saturation_min: int = 45
+    highlight_value_min: int = 110
+    highlight_min_region_area_pixels: int = 80
+    highlight_morphology_kernel_size: int = 5
 
 
 @lru_cache

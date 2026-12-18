@@ -4,13 +4,13 @@ Tango Tori is a mobile-first web application for turning highlighted vocabulary 
 
 Mobile responsiveness is an ongoing product requirement: every browser-facing feature and state must remain usable on an iPhone-sized viewport, with wider layouts treated as progressive enhancements.
 
-> **Project status:** Foundation only. The repository currently provides a mobile-first frontend shell and a FastAPI health endpoint. OCR, image processing, dictionary lookup, local persistence, and Anki export are intentionally not implemented yet.
+> **Project status:** Mobile batch image selection, processing domain contracts, and a single-image yellow-highlight detection API are implemented. OCR, dictionary lookup, local persistence, and Anki export are not implemented yet.
 
 ## Technology stack
 
 - **Frontend:** Next.js App Router, React, TypeScript, and Tailwind CSS
 - **Backend:** Python 3.12, FastAPI, Uvicorn, and Pydantic
-- **Planned image processing:** OpenCV
+- **Image processing:** OpenCV
 - **Planned OCR:** PaddleOCR
 - **Planned browser persistence:** IndexedDB through Dexie.js
 - **Planned dictionary source:** JMdict behind a provider abstraction
@@ -28,7 +28,7 @@ Mobile responsiveness is an ongoing product requirement: every browser-facing fe
 │   │   ├── core/             # Application configuration
 │   │   ├── models/           # Future domain/internal models
 │   │   ├── schemas/          # API request and response models
-│   │   ├── services/         # Future processing modules
+│   │   ├── services/         # Image validation and processing modules
 │   │   └── main.py           # FastAPI application
 │   ├── tests/                # Backend tests
 │   └── pyproject.toml        # Python dependencies and tool configuration
