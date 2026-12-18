@@ -8,8 +8,21 @@ FastAPI service for Tango Tori. See the repository root `README.md` for setup an
 
 - `GET /api/v1/health` reports whether the service is running.
 - `POST /api/v1/images/highlight-detection` accepts one JPEG, PNG, or WebP image and returns candidate yellow-highlight regions. The image is processed in memory and is not permanently retained.
+- `POST /api/v1/images/text-extraction` runs full-page Japanese OCR and spatially matches OCR boxes to detected highlights. It returns matched, uncertain, and unmatched regions without discarding failed matches.
+
+Text extraction keeps PaddleOCR's fine-grained text units so a highlight can select part of a long vertical column. A match returns `candidate_text` only when the primary expression is sufficiently trustworthy. Possible furigana is returned separately as `reading_text`, rejected guesses remain in `alternatives`, and `review_reasons` explain why a region needs correction. An inferred reading is not considered user-confirmed.
 
 The highlight detector does not perform OCR or claim that a detected region contains a particular word. Its HSV color range and cleanup settings can be adjusted through the variables in `.env.example`.
+
+## Local Japanese OCR setup
+
+Install the optional PaddleOCR dependencies into the backend virtual environment:
+
+```powershell
+python -m pip install -e ".[ocr,dev]"
+```
+
+The first real OCR request may download Japanese recognition models into PaddleOCR's user cache. The models and uploaded page image are not stored in this repository. Keep `APP_OCR_DEVICE=cpu` unless a supported Paddle device is deliberately configured.
 
 ## Local detection overlay
 

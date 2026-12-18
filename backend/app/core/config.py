@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     highlight_morphology_kernel_size: int = 5
     highlight_merge_gap_ratio: float = 0.008
     highlight_detected_confidence_threshold: float = 0.7
+    ocr_language: str = "japan"
+    ocr_device: str = "cpu"
+    ocr_minimum_match_overlap: float = 0.2
+    ocr_confident_match_overlap: float = 0.45
+    ocr_confident_text_score: float = 0.75
 
 
 @lru_cache

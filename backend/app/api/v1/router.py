@@ -1,8 +1,12 @@
+"""Combines the versioned API route modules into one router."""
+
 from fastapi import APIRouter
 
 from app.api.v1.routes.health import router as health_router
 from app.api.v1.routes.highlight_detection import router as highlight_detection_router
+from app.api.v1.routes.text_extraction import router as text_extraction_router
 
 api_router = APIRouter()
 api_router.include_router(health_router, tags=["health"])
 api_router.include_router(highlight_detection_router, prefix="/images", tags=["images"])
+api_router.include_router(text_extraction_router, prefix="/images", tags=["images"])
