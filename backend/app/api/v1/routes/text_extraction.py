@@ -23,6 +23,7 @@ from app.schemas.text_extraction import (
     TextCandidateResponse,
     TextExtractionResponse,
 )
+from app.services.fallback_ocr import FallbackOcrConfig
 from app.services.highlight_detection import (
     BoundingBox,
     DetectedHighlightRegion,
@@ -107,6 +108,12 @@ def extract_image_text(
                 confident_overlap=settings.ocr_confident_match_overlap,
                 confident_text_score=settings.ocr_confident_text_score,
             ),
+            fallback_config=FallbackOcrConfig(
+                horizontal_padding_ratio=settings.ocr_fallback_horizontal_padding_ratio,
+                vertical_padding_ratio=settings.ocr_fallback_vertical_padding_ratio,
+                target_short_side_pixels=settings.ocr_fallback_target_short_side_pixels,
+                maximum_scale=settings.ocr_fallback_maximum_scale,
+            ),
         )
     except ImageValidationError as error:
         return image_error_response(error)
@@ -167,6 +174,7 @@ def extract_image_text(
                 candidate_text=match.candidate_text,
                 reading_text=match.reading_text,
                 confidence=match.confidence,
+                used_fallback_ocr=match.used_fallback_ocr,
                 alternatives=[
                     TextCandidateResponse(
                         text=candidate.text,

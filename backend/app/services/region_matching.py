@@ -48,6 +48,7 @@ class HighlightTextMatch:
     review_reasons: list[ReviewReason]
     ocr_matches: list[MatchedOcrBlock]
     confidence: float | None
+    used_fallback_ocr: bool = False
 
 
 @dataclass(frozen=True)

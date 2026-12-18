@@ -2,13 +2,14 @@
 
 from dataclasses import dataclass
 
+from app.services.fallback_ocr import FallbackOcrConfig, retry_highlight_ocr
 from app.services.highlight_detection import (
     HighlightDetectionConfig,
     HighlightDetectionResult,
     decode_image,
     detect_highlighted_regions,
 )
-from app.services.ocr import OcrPageResult, OcrProvider
+from app.services.ocr import OcrPageResult, OcrProcessingError, OcrProvider
 from app.services.region_matching import (
     HighlightTextMatch,
     RegionMatchingConfig,
@@ -29,18 +30,42 @@ def extract_highlighted_text(
     ocr_provider: OcrProvider,
     highlight_config: HighlightDetectionConfig | None = None,
     matching_config: RegionMatchingConfig | None = None,
+    fallback_config: FallbackOcrConfig | None = None,
 ) -> TextExtractionResult:
     highlight_detection = detect_highlighted_regions(image_bytes, highlight_config)
     image = decode_image(image_bytes)
     ocr_page = ocr_provider.recognize(image)
+    active_matching_config = matching_config or RegionMatchingConfig()
     region_matches = match_ocr_to_highlights(
         highlight_detection.regions,
         ocr_page.blocks,
-        matching_config,
+        active_matching_config,
     )
+    fallback_warnings = []
+    for match_index, match in enumerate(region_matches):
+        if match.status == "matched":
+            continue
+        try:
+            fallback_result = retry_highlight_ocr(
+                image,
+                match.highlight_region,
+                match,
+                ocr_provider,
+                active_matching_config,
+                fallback_config,
+            )
+        except OcrProcessingError:
+            fallback_warnings.append(
+                f"Fallback OCR could not process highlighted region {match.highlight_region.id}."
+            )
+            continue
+        region_matches[match_index] = fallback_result.match
+        if fallback_result.match.used_fallback_ocr:
+            ocr_page.blocks.extend(fallback_result.blocks)
+        fallback_warnings.extend(fallback_result.warnings)
     unmatched_count = sum(match.status == "unmatched" for match in region_matches)
     uncertain_count = sum(match.status == "uncertain" for match in region_matches)
-    warnings = [*highlight_detection.warnings, *ocr_page.warnings]
+    warnings = [*highlight_detection.warnings, *ocr_page.warnings, *fallback_warnings]
     if unmatched_count:
         warnings.append(
             f"OCR could not match usable text to {unmatched_count} highlighted region(s)."

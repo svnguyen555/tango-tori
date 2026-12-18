@@ -12,6 +12,8 @@ FastAPI service for Tango Tori. See the repository root `README.md` for setup an
 
 Text extraction keeps PaddleOCR's fine-grained text units so a highlight can select part of a long vertical column. A match returns `candidate_text` only when the primary expression is sufficiently trustworthy. Possible furigana is returned separately as `reading_text`, rejected guesses remain in `alternatives`, and `review_reasons` explain why a region needs correction. An inferred reading is not considered user-confirmed.
 
+When full-page OCR cannot resolve a highlighted region, the service retries OCR on an expanded and upscaled crop around that highlight. A successful retry sets `used_fallback_ocr` on the match, while a failed retry preserves the original uncertain result instead of failing the complete image.
+
 The highlight detector does not perform OCR or claim that a detected region contains a particular word. Its HSV color range and cleanup settings can be adjusted through the variables in `.env.example`.
 
 ## Local Japanese OCR setup

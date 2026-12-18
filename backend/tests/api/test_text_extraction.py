@@ -67,6 +67,7 @@ def test_text_extraction_returns_full_page_ocr_and_matched_highlight() -> None:
     assert response_body["unmatched_region_count"] == 0
     assert response_body["ocr_blocks"][0]["text"] == "経験"
     assert response_body["region_matches"][0]["candidate_text"] == "経験"
+    assert response_body["region_matches"][0]["used_fallback_ocr"] is False
     assert response_body["region_matches"][0]["reading_text"] is None
     assert response_body["region_matches"][0]["alternatives"] == []
     assert response_body["region_matches"][0]["review_reasons"] == []
@@ -181,6 +182,87 @@ def test_text_extraction_preserves_weak_kana_noise_without_downgrading_main_text
     assert match["review_reasons"] == []
     assert response_body["matched_region_count"] == 1
     assert response_body["uncertain_region_count"] == 0
+    assert response_body["warnings"] == []
+
+
+def test_text_extraction_uses_fallback_crop_for_weak_full_page_result() -> None:
+    class FallbackProvider:
+        def __init__(self) -> None:
+            self.call_count = 0
+
+        def recognize(self, image: np.ndarray) -> OcrPageResult:
+            self.call_count += 1
+            if self.call_count == 1:
+                box = BoundingBox(45, 45, 100, 20)
+                return OcrPageResult(
+                    blocks=[
+                        OcrTextBlock(
+                            id="ocr-weak",
+                            text="35",
+                            confidence=0.419,
+                            bounding_box=box,
+                            polygon=(
+                                OcrPoint(45, 45),
+                                OcrPoint(145, 45),
+                                OcrPoint(145, 65),
+                                OcrPoint(45, 65),
+                            ),
+                            orientation="horizontal",
+                        )
+                    ],
+                    warnings=[],
+                )
+
+            yellow_mask = cv2.inRange(
+                cv2.cvtColor(image, cv2.COLOR_BGR2HSV),
+                np.array([18, 65, 120], dtype=np.uint8),
+                np.array([45, 255, 255], dtype=np.uint8),
+            )
+            yellow_points = cv2.findNonZero(yellow_mask)
+            assert yellow_points is not None
+            x, y, width, height = cv2.boundingRect(yellow_points)
+            box = BoundingBox(x, y, width, height)
+            return OcrPageResult(
+                blocks=[
+                    OcrTextBlock(
+                        id="crop-ocr",
+                        text="厭わず",
+                        confidence=0.94,
+                        bounding_box=box,
+                        polygon=(
+                            OcrPoint(x, y),
+                            OcrPoint(x + width, y),
+                            OcrPoint(x + width, y + height),
+                            OcrPoint(x, y + height),
+                        ),
+                        orientation="horizontal",
+                    )
+                ],
+                warnings=[],
+            )
+
+    provider = FallbackProvider()
+    app.dependency_overrides[get_ocr_provider] = lambda: provider
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/images/text-extraction",
+                files={"image": ("page.png", create_page_image(), "image/png")},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    response_body = response.json()
+    match = response_body["region_matches"][0]
+    assert provider.call_count == 2
+    assert response_body["matched_region_count"] == 1
+    assert response_body["uncertain_region_count"] == 0
+    assert match["status"] == "matched"
+    assert match["candidate_text"] == "厭わず"
+    assert match["used_fallback_ocr"] is True
+    assert [candidate["text"] for candidate in match["alternatives"]] == ["35"]
+    assert match["ocr_matches"][0]["ocr_block_id"].startswith("fallback-region-1-")
     assert response_body["warnings"] == []
 
 

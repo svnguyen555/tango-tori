@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     ocr_minimum_match_overlap: float = 0.2
     ocr_confident_match_overlap: float = 0.45
     ocr_confident_text_score: float = 0.75
+    ocr_fallback_horizontal_padding_ratio: float = 1.0
+    ocr_fallback_vertical_padding_ratio: float = 0.75
+    ocr_fallback_target_short_side_pixels: int = 640
+    ocr_fallback_maximum_scale: float = 3.0
 
 
 @lru_cache

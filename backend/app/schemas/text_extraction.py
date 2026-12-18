@@ -47,6 +47,7 @@ class HighlightTextMatchResponse(BaseModel):
     candidate_text: str | None
     reading_text: str | None
     confidence: float | None = Field(default=None, ge=0, le=1)
+    used_fallback_ocr: bool
     alternatives: list[TextCandidateResponse]
     review_reasons: list[
         Literal[
