@@ -334,7 +334,9 @@ export function BatchCaptureView() {
               onVocabularyAccepted={(item) =>
                 setExportVocabularyItems((currentItems) =>
                   currentItems.some((currentItem) => currentItem.id === item.id)
-                    ? currentItems
+                    ? currentItems.map((currentItem) =>
+                        currentItem.id === item.id ? item : currentItem,
+                      )
                     : [...currentItems, item],
                 )
               }

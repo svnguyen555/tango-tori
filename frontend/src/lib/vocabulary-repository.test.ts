@@ -7,10 +7,13 @@ import {
   deleteSource,
   deleteVocabulary,
   listSources,
+  listAnkiDecks,
   listVocabulary,
   resetVocabularyDatabaseForTests,
+  recordAnkiExport,
   saveSource,
   saveVocabulary,
+  updateVocabulary,
 } from "./vocabulary-repository";
 
 afterEach(async () => {
@@ -72,6 +75,37 @@ describe("saveVocabulary", () => {
     expect((await listSources()).map(({ name }) => name)).toEqual(["日本語の本"]);
     expect(vocabulary.map(({ expression }) => expression).sort()).toEqual(["経験", "複雑"]);
   });
+
+  it("updates an accepted vocabulary card while preserving its source links", async () => {
+    const { vocabulary } = await saveVocabulary({
+      expression: "経験",
+      sentence: "経験を積んだ。",
+      reading: "けいけん",
+      definition: null,
+      sourceName: "進撃の巨人",
+    });
+
+    await updateVocabulary({
+      vocabularyId: vocabulary.id,
+      expression: "経験",
+      sentence: "新しい経験を積んだ。",
+      reading: "けいけん",
+      definition: "experience",
+      sourceName: "日本語の本",
+    });
+
+    expect(await listVocabulary()).toEqual([
+      expect.objectContaining({
+        expression: "経験",
+        sentence: "新しい経験を積んだ。",
+        definition: "experience",
+        sources: [
+          expect.objectContaining({ name: "進撃の巨人" }),
+          expect.objectContaining({ name: "日本語の本" }),
+        ],
+      }),
+    ]);
+  });
 });
 
 describe("saveSource", () => {
@@ -125,5 +159,27 @@ describe("vocabulary library deletion", () => {
 
     expect(await listVocabulary()).toEqual([]);
     expect(await listSources()).toEqual([]);
+  });
+});
+
+describe("Anki export history", () => {
+  it("remembers a normalized deck name once and moves it to the most recently used position", async () => {
+    await recordAnkiExport({
+      deckName: " Reading ",
+      fileName: "Tango Tori Reading 2026-12-18 14-35.apkg",
+      vocabularyIds: ["vocabulary-1"],
+    });
+    await recordAnkiExport({
+      deckName: "Japanese::Reading",
+      fileName: "Tango Tori Japanese--Reading 2026-12-18 14-36.apkg",
+      vocabularyIds: ["vocabulary-2"],
+    });
+    await recordAnkiExport({
+      deckName: "Reading",
+      fileName: "Tango Tori Reading 2026-12-18 14-37.apkg",
+      vocabularyIds: ["vocabulary-3"],
+    });
+
+    expect((await listAnkiDecks()).map(({ name }) => name)).toEqual(["Reading", "Japanese::Reading"]);
   });
 });

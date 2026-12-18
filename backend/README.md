@@ -11,12 +11,19 @@ FastAPI service for Tango Tori. See the repository root `README.md` for setup an
 - `POST /api/v1/images/text-extraction` runs full-page Japanese OCR and spatially matches OCR boxes to detected highlights. It returns matched, uncertain, and unmatched regions without discarding failed matches.
 - `POST /api/v1/batches/text-extractions` processes multiple submitted page images independently. It preserves image order and stable source IDs, returns per-image extraction reports, and preserves successful images when another image fails validation or processing.
 - `POST /api/v1/dictionary-lookups` resolves a reviewed expression through local Japanese morphology and configured local JMdict data. It preserves the source expression while returning a dictionary form, reading, definitions, and explicit ambiguous/no-match states.
+- `POST /api/v1/anki-packages` accepts reviewed vocabulary cards and an Anki deck name, then returns a temporary `.apkg` download. Package artifacts are generated in a temporary directory and are not retained after the response is prepared.
 
 Text extraction keeps PaddleOCR's fine-grained text units so a highlight can select part of a long vertical column. A match returns `candidate_text` only when the primary expression is sufficiently trustworthy. Possible furigana is returned separately as `reading_text`, rejected guesses remain in `alternatives`, and `review_reasons` explain why a region needs correction. An inferred reading is not considered user-confirmed.
 
 When full-page OCR cannot resolve a highlighted region, the service retries OCR on an expanded and upscaled crop around that highlight. A successful retry sets `used_fallback_ocr` on the match, while a failed retry preserves the original uncertain result instead of failing the complete image.
 
 The highlight detector does not perform OCR or claim that a detected region contains a particular word. Its HSV color range and cleanup settings can be adjusted through the variables in `.env.example`.
+
+## Anki package export
+
+Anki packages contain separate `Expression`, `Sentence`, `Reading`, `Definition`, and `Source` fields with a Tango Tori note type and recognition card template. The caller provides the internal deck name. Importing the package into an existing Anki deck with the same name adds the exported notes to that deck; a new name creates a new deck during import.
+
+The frontend creates a user-visible filename in the form `Tango Tori [deck name] [date and time].apkg`. This download filename is separate from the internal deck name used by Anki.
 
 ## Local Japanese OCR setup
 

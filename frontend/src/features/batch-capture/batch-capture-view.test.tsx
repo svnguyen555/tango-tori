@@ -565,6 +565,102 @@ describe("BatchCaptureView", () => {
     );
   });
 
+  it("lets a user save accepted card changes after dictionary enrichment", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    lookupDictionaryExpression.mockResolvedValue({
+      source_expression: "経験",
+      status: "matched",
+      candidates: [
+        {
+          entry_id: "1000001",
+          source_expression: "経験",
+          headword: "経験",
+          reading: "けいけん",
+          definitions: ["experience"],
+          parts_of_speech: ["noun"],
+          match_kind: "exact",
+        },
+      ],
+    });
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
+    expect(await screen.findByText("経験 was added to this export batch.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save changes to 経験" })).toHaveTextContent("Reviewed");
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Look up dictionary entry for 経験" }));
+
+    expect(await screen.findByText("You have unsaved changes.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save changes to 経験" }));
+    expect(await screen.findByText("経験 was updated in this export batch.")).toBeVisible();
+    expect(screen.queryByText("You have unsaved changes.")).not.toBeInTheDocument();
+
+    const exportHeading = screen.getByRole("heading", { name: "Export vocabulary batch" });
+    const exportSection = exportHeading.closest("section");
+    if (!exportSection) {
+      throw new Error("Export vocabulary batch section was not found.");
+    }
+    expect(within(exportSection).getByText("experience")).toBeVisible();
+    expect((await listVocabulary())[0]).toEqual(expect.objectContaining({ definition: "experience" }));
+  });
+
+  it("keeps an accepted card editable after word, context, and source changes", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
+    expect(await screen.findByText("経験 was added to this export batch.")).toBeVisible();
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Edit 経験" }));
+    const wordInput = screen.getByRole("textbox", { name: "Correct extracted word" });
+    await user.clear(wordInput);
+    await user.type(wordInput, "経験値");
+    await user.click(screen.getByRole("button", { name: "Save corrected word" }));
+    expect(screen.getByText("You have unsaved changes.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save changes to 経験値" })).toHaveTextContent(
+      "Save changes",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save changes to 経験値" }));
+    expect(await screen.findByText("経験値 was updated in this export batch.")).toBeVisible();
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Edit context for 経験値" }));
+    const contextInput = screen.getByRole("textbox", { name: "Correct sentence context" });
+    await user.clear(contextInput);
+    await user.type(contextInput, "経験値を積んだ。");
+    await user.click(screen.getByRole("button", { name: "Save corrected sentence context" }));
+    expect(screen.getByRole("button", { name: "Save changes to 経験値" })).toHaveTextContent(
+      "Save changes",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Save changes to 経験値" }));
+    await screen.findByText("経験値 was updated in this export batch.");
+    await user.click(within(resultsSection).getByRole("button", { name: "Set source for 経験値" }));
+    await user.type(screen.getByRole("textbox", { name: /reading source/i }), "練習帳");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+
+    expect(await screen.findByText("You have unsaved changes.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save changes to 経験値" })).toHaveTextContent(
+      "Save changes",
+    );
+  });
+
   it("links a known word to a new source without adding it to the current export batch", async () => {
     const user = userEvent.setup();
     await saveVocabulary({
