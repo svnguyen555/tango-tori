@@ -3,13 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 
 import {
-  extractBatchImages,
+  extractBatchImagesSequentially,
+  type BatchExtractionProgress,
   type BatchExtractionResponse,
 } from "@/lib/batch-extraction-api";
 import { MAX_BATCH_IMAGES, validateImageSelection } from "@/lib/image-validation";
 
 import { BatchImagePicker } from "./batch-image-picker";
 import type { ImageValidationError, SelectedBatchImage } from "./batch-capture.types";
+import { BatchProgress } from "./batch-progress";
 import { BatchResults } from "./batch-results";
 import { BatchSummary } from "./batch-summary";
 import { SelectedImageCard } from "./selected-image-card";
@@ -42,9 +44,11 @@ export function BatchCaptureView() {
   const [batchImages, setBatchImages] = useState<SelectedBatchImage[]>([]);
   const [validationErrors, setValidationErrors] = useState<ImageValidationError[]>([]);
   const [batchResults, setBatchResults] = useState<BatchExtractionResponse | null>(null);
+  const [extractionProgress, setExtractionProgress] = useState<BatchExtractionProgress | null>(null);
   const [extractionError, setExtractionError] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
   const previewUrlsRef = useRef(new Set<string>());
+  const batchResultsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const previewUrls = previewUrlsRef.current;
@@ -56,6 +60,20 @@ export function BatchCaptureView() {
       previewUrls.clear();
     };
   }, []);
+
+  useEffect(() => {
+    const resultsElement = batchResultsRef.current;
+    if (!batchResults || !resultsElement) {
+      return;
+    }
+
+    const shouldReduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    resultsElement.scrollIntoView({
+      behavior: shouldReduceMotion ? "auto" : "smooth",
+      block: "start",
+    });
+    resultsElement.focus({ preventScroll: true });
+  }, [batchResults]);
 
   function handleSelectFiles(files: File[]) {
     if (files.length === 0) {
@@ -78,6 +96,7 @@ export function BatchCaptureView() {
     setBatchImages((currentImages) => [...currentImages, ...newBatchImages]);
     setValidationErrors(errors);
     setBatchResults(null);
+    setExtractionProgress(null);
     setExtractionError(null);
   }
 
@@ -91,6 +110,7 @@ export function BatchCaptureView() {
       return currentImages.filter((batchImage) => batchImage.id !== imageId);
     });
     setBatchResults(null);
+    setExtractionProgress(null);
     setExtractionError(null);
   }
 
@@ -102,8 +122,9 @@ export function BatchCaptureView() {
     setIsExtracting(true);
     setExtractionError(null);
     setBatchResults(null);
+    setExtractionProgress(null);
     try {
-      setBatchResults(await extractBatchImages(batchImages));
+      setBatchResults(await extractBatchImagesSequentially(batchImages, setExtractionProgress));
     } catch (error) {
       setExtractionError(
         error instanceof Error ? error.message : "Tango Tori could not process this batch.",
@@ -171,7 +192,8 @@ export function BatchCaptureView() {
           <div className="min-w-0 space-y-6">
             <BatchImagePicker
               hasImages={hasImages}
-              isBatchFull={isBatchFull}
+                isBatchFull={isBatchFull}
+                isLocked={isExtracting}
               onSelectFiles={handleSelectFiles}
             />
 
@@ -222,7 +244,9 @@ export function BatchCaptureView() {
                       Selected pages
                     </h2>
                     <p className="mt-1 text-sm text-[var(--muted)]">
-                      Use the arrow controls to set the page order.
+                      {isExtracting
+                        ? "Page order is locked while extraction is running."
+                        : "Use the arrow controls to set the page order."}
                     </p>
                   </div>
                   <span aria-live="polite" className="text-sm font-semibold text-[var(--muted)]">
@@ -236,15 +260,24 @@ export function BatchCaptureView() {
                       batchImage={batchImage}
                       imageCount={batchImages.length}
                       index={index}
+                      isLocked={isExtracting}
                       key={batchImage.id}
                       onMoveDown={(imageId) =>
-                        setBatchImages((currentImages) => moveImage(currentImages, imageId, 1))
+                        setBatchImages((currentImages) =>
+                          isExtracting ? currentImages : moveImage(currentImages, imageId, 1),
+                        )
                       }
                       onMoveUp={(imageId) =>
-                        setBatchImages((currentImages) => moveImage(currentImages, imageId, -1))
+                        setBatchImages((currentImages) =>
+                          isExtracting ? currentImages : moveImage(currentImages, imageId, -1),
+                        )
                       }
                       onPreviewError={handlePreviewError}
-                      onRemove={handleRemove}
+                      onRemove={(imageId) => {
+                        if (!isExtracting) {
+                          handleRemove(imageId);
+                        }
+                      }}
                     />
                   ))}
                 </ol>
@@ -264,6 +297,7 @@ export function BatchCaptureView() {
             imageCount={batchImages.length}
             isExtracting={isExtracting}
             onExtract={handleExtract}
+            processedImageCount={extractionProgress?.completedImageCount ?? 0}
           />
         </div>
 
@@ -280,7 +314,13 @@ export function BatchCaptureView() {
           </section>
         ) : null}
 
-        {batchResults ? <BatchResults results={batchResults} /> : null}
+        {extractionProgress ? <BatchProgress progress={extractionProgress} /> : null}
+
+        {batchResults ? (
+          <div ref={batchResultsRef} tabIndex={-1}>
+            <BatchResults results={batchResults} />
+          </div>
+        ) : null}
       </div>
     </main>
   );

@@ -3,12 +3,14 @@ import { IMAGE_INPUT_ACCEPT, MAX_BATCH_IMAGES } from "@/lib/image-validation";
 type BatchImagePickerProps = {
   hasImages: boolean;
   isBatchFull: boolean;
+  isLocked: boolean;
   onSelectFiles: (files: File[]) => void;
 };
 
 export function BatchImagePicker({
   hasImages,
   isBatchFull,
+  isLocked,
   onSelectFiles,
 }: BatchImagePickerProps) {
   return (
@@ -33,16 +35,22 @@ export function BatchImagePicker({
 
       <label
         className={`mx-auto mt-5 flex min-h-12 w-full max-w-xs items-center justify-center rounded-2xl px-5 py-3 font-bold transition focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--accent-dark)] ${
-          isBatchFull
+          isBatchFull || isLocked
             ? "cursor-not-allowed bg-stone-200 text-stone-500"
             : "cursor-pointer bg-[var(--ink)] text-white shadow-[0_12px_24px_rgba(40,51,45,0.16)] hover:bg-[var(--ink-soft)]"
         }`}
       >
-        <span>{isBatchFull ? `Batch limit reached (${MAX_BATCH_IMAGES})` : "Select photos"}</span>
+        <span>
+          {isLocked
+            ? "Extraction in progress"
+            : isBatchFull
+              ? `Batch full (${MAX_BATCH_IMAGES})`
+              : "Select photos"}
+        </span>
         <input
           accept={IMAGE_INPUT_ACCEPT}
           className="sr-only"
-          disabled={isBatchFull}
+          disabled={isBatchFull || isLocked}
           multiple
           onChange={(event) => {
             onSelectFiles(Array.from(event.currentTarget.files ?? []));

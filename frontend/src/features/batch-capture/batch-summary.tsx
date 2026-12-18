@@ -1,10 +1,16 @@
 type BatchSummaryProps = {
   imageCount: number;
   isExtracting: boolean;
+  processedImageCount: number;
   onExtract: () => void;
 };
 
-export function BatchSummary({ imageCount, isExtracting, onExtract }: BatchSummaryProps) {
+export function BatchSummary({
+  imageCount,
+  isExtracting,
+  processedImageCount,
+  onExtract,
+}: BatchSummaryProps) {
   return (
     <aside className="rounded-[1.5rem] border border-[var(--line)] bg-[var(--ink)] p-5 text-white lg:sticky lg:top-6">
       <p className="text-xs font-bold uppercase tracking-[0.14em] text-white/65">Batch summary</p>
@@ -15,8 +21,8 @@ export function BatchSummary({ imageCount, isExtracting, onExtract }: BatchSumma
             {imageCount === 1 ? "page photo selected" : "page photos selected"}
           </p>
         </div>
-        <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold">
-          {isExtracting ? "Processing" : "Ready to process"}
+        <span className="inline-flex min-h-9 items-center justify-center rounded-full bg-white/10 px-3 py-1.5 text-center text-xs font-semibold leading-5">
+          {isExtracting ? `${processedImageCount} of ${imageCount} complete` : "Ready to process"}
         </span>
       </div>
 

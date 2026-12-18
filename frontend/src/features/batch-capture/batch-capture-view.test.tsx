@@ -5,17 +5,22 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_IMAGE_SIZE_BYTES } from "@/lib/image-validation";
+import type {
+  BatchExtractionProgress,
+  BatchExtractionResponse,
+} from "@/lib/batch-extraction-api";
 
 import { BatchCaptureView } from "./batch-capture-view";
 
-const { extractBatchImages } = vi.hoisted(() => ({
-  extractBatchImages: vi.fn(),
+const { extractBatchImagesSequentially } = vi.hoisted(() => ({
+  extractBatchImagesSequentially: vi.fn(),
 }));
 
-vi.mock("@/lib/batch-extraction-api", () => ({ extractBatchImages }));
+vi.mock("@/lib/batch-extraction-api", () => ({ extractBatchImagesSequentially }));
 
 const createObjectUrl = vi.fn<(file: Blob) => string>();
 const revokeObjectUrl = vi.fn<(url: string) => void>();
+const scrollIntoView = vi.fn();
 
 const successfulBatchResult = {
   summary: {
@@ -91,7 +96,8 @@ function getSelectedImageNames(): string[] {
 beforeEach(() => {
   createObjectUrl.mockReset();
   revokeObjectUrl.mockReset();
-  extractBatchImages.mockReset();
+  scrollIntoView.mockReset();
+  extractBatchImagesSequentially.mockReset();
   createObjectUrl.mockImplementation((file) => `blob:${(file as File).name}`);
 
   Object.defineProperty(URL, "createObjectURL", {
@@ -101,6 +107,10 @@ beforeEach(() => {
   Object.defineProperty(URL, "revokeObjectURL", {
     configurable: true,
     value: revokeObjectUrl,
+  });
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value: scrollIntoView,
   });
 });
 
@@ -201,9 +211,30 @@ describe("BatchCaptureView", () => {
     expect(revokeObjectUrl).toHaveBeenCalledWith("blob:page-two.jpg");
   });
 
-  it("submits selected images in their displayed order and shows per-image results", async () => {
+  it("locks batch editing, shows per-page progress, and preserves displayed order", async () => {
     const user = userEvent.setup();
-    extractBatchImages.mockResolvedValue(successfulBatchResult);
+    let finishExtraction: ((result: BatchExtractionResponse) => void) | undefined;
+    const pendingResult = new Promise<BatchExtractionResponse>((resolve) => {
+      finishExtraction = resolve;
+    });
+    extractBatchImagesSequentially.mockImplementation(
+      (
+        images: Array<{ id: string; file: File }>,
+        onProgress: (progress: BatchExtractionProgress) => void,
+      ) => {
+      onProgress({
+        completedImageCount: 0,
+        totalImageCount: images.length,
+        images: images.map((image, index) => ({
+          imageId: image.id,
+          fileName: image.file.name,
+          order: index + 1,
+          status: index === 0 ? "processing" : "queued",
+        })),
+      });
+      return pendingResult;
+      },
+    );
     render(<BatchCaptureView />);
     const firstImage = createImageFile("page-one.jpg");
     const secondImage = createImageFile("page-two.jpg");
@@ -212,19 +243,30 @@ describe("BatchCaptureView", () => {
     await user.click(screen.getByRole("button", { name: "Move page-two.jpg up" }));
     await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
 
-    await waitFor(() => expect(extractBatchImages).toHaveBeenCalledTimes(1));
-    expect(extractBatchImages).toHaveBeenCalledWith([
+    await waitFor(() => expect(extractBatchImagesSequentially).toHaveBeenCalledTimes(1));
+    expect(extractBatchImagesSequentially).toHaveBeenCalledWith([
       expect.objectContaining({ file: secondImage }),
       expect.objectContaining({ file: firstImage }),
-    ]);
+    ], expect.any(Function));
+    expect(await screen.findByRole("heading", { name: "Processing page 1 of 2" })).toBeVisible();
+    expect(screen.getByText("Processing…")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Move page-two.jpg down" })).toBeDisabled();
+    for (const removeButton of screen.getAllByRole("button", { name: "Remove" })) {
+      expect(removeButton).toBeDisabled();
+    }
+    expect(screen.getByText("Extraction in progress")).toBeVisible();
+    finishExtraction?.(successfulBatchResult);
     expect(await screen.findByRole("heading", { name: "Batch extraction report" })).toBeVisible();
+    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
     expect(screen.getByText("経験")).toBeVisible();
     expect(screen.getByText("This page could not be processed. You can retry it later.")).toBeVisible();
   });
 
   it("shows a recoverable error when the processing service cannot be reached", async () => {
     const user = userEvent.setup();
-    extractBatchImages.mockRejectedValue(new Error("Tango Tori could not reach the local processing service."));
+    extractBatchImagesSequentially.mockRejectedValue(
+      new Error("Tango Tori could not reach the local processing service."),
+    );
     render(<BatchCaptureView />);
     await user.upload(getFileInput(), createImageFile("page-one.jpg"));
 

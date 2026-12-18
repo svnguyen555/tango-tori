@@ -7,6 +7,7 @@ type SelectedImageCardProps = {
   batchImage: SelectedBatchImage;
   index: number;
   imageCount: number;
+  isLocked: boolean;
   onMoveDown: (imageId: string) => void;
   onMoveUp: (imageId: string) => void;
   onPreviewError: (imageId: string) => void;
@@ -43,6 +44,7 @@ export function SelectedImageCard({
   batchImage,
   index,
   imageCount,
+  isLocked,
   onMoveDown,
   onMoveUp,
   onPreviewError,
@@ -93,7 +95,7 @@ export function SelectedImageCard({
 
           <div className="mt-4 flex flex-wrap gap-2">
             <IconButton
-              disabled={index === 0}
+              disabled={isLocked || index === 0}
               label={`Move ${batchImage.file.name} up`}
               onClick={() => onMoveUp(batchImage.id)}
             >
@@ -108,7 +110,7 @@ export function SelectedImageCard({
               </svg>
             </IconButton>
             <IconButton
-              disabled={index === imageCount - 1}
+              disabled={isLocked || index === imageCount - 1}
               label={`Move ${batchImage.file.name} down`}
               onClick={() => onMoveDown(batchImage.id)}
             >
@@ -124,6 +126,7 @@ export function SelectedImageCard({
             </IconButton>
             <button
               className="min-h-11 rounded-xl border border-[var(--error-line)] bg-[var(--error-soft)] px-4 py-2 text-sm font-bold text-[var(--error)] transition hover:bg-[var(--error-soft-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+              disabled={isLocked}
               onClick={() => onRemove(batchImage.id)}
               type="button"
             >

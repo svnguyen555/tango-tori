@@ -1,4 +1,4 @@
-/** Sends selected page photos to the batch extraction API and validates its response shape. */
+/** Sends page images for sequential extraction and preserves source-specific batch results. */
 
 import type { SelectedBatchImage } from "@/features/batch-capture/batch-capture.types";
 
@@ -55,11 +55,33 @@ export type BatchExtractionResponse = {
   images: BatchExtractionImageResult[];
 };
 
+export type ExtractionProgressStatus =
+  | "queued"
+  | "processing"
+  | "completed"
+  | "needs-review"
+  | "failed";
+
+export type BatchExtractionProgress = {
+  completedImageCount: number;
+  totalImageCount: number;
+  images: Array<{
+    imageId: string;
+    fileName: string;
+    order: number;
+    status: ExtractionProgressStatus;
+  }>;
+};
+
 type ApiErrorResponse = {
   error?: {
     code?: unknown;
     message?: unknown;
   };
+};
+
+type SingleImageExtractionResponse = ImageExtraction & {
+  file_name: string;
 };
 
 function apiBaseUrl(): string {
@@ -70,18 +92,55 @@ function isApiErrorResponse(value: unknown): value is ApiErrorResponse {
   return typeof value === "object" && value !== null && "error" in value;
 }
 
-export async function extractBatchImages(
-  batchImages: SelectedBatchImage[],
-): Promise<BatchExtractionResponse> {
+function processingError(error: unknown): BatchExtractionError {
+  return {
+    code: "image-processing-failed",
+    message:
+      error instanceof Error
+        ? error.message
+        : "This page could not be processed. You can retry it later.",
+  };
+}
+
+function summarizeBatch(images: BatchExtractionImageResult[]): BatchExtractionResponse["summary"] {
+  const successfulImages = images.filter(
+    (image): image is Extract<BatchExtractionImageResult, { extraction: ImageExtraction }> =>
+      image.status !== "failed",
+  );
+  return {
+    image_count: images.length,
+    completed_image_count: successfulImages.filter((image) => image.status === "completed").length,
+    needs_review_image_count: successfulImages.filter((image) => image.status === "needs-review").length,
+    failed_image_count: images.length - successfulImages.length,
+    detected_region_count: successfulImages.reduce(
+      (count, image) => count + image.extraction.detected_region_count,
+      0,
+    ),
+    extracted_word_count: successfulImages.reduce(
+      (count, image) =>
+        count +
+        image.extraction.region_matches.filter((regionMatch) => regionMatch.candidate_text !== null)
+          .length,
+      0,
+    ),
+    uncertain_region_count: successfulImages.reduce(
+      (count, image) => count + image.extraction.uncertain_region_count,
+      0,
+    ),
+    unmatched_region_count: successfulImages.reduce(
+      (count, image) => count + image.extraction.unmatched_region_count,
+      0,
+    ),
+  };
+}
+
+async function extractOneImage(batchImage: SelectedBatchImage): Promise<SingleImageExtractionResponse> {
   const formData = new FormData();
-  for (const batchImage of batchImages) {
-    formData.append("images", batchImage.file);
-    formData.append("image_ids", batchImage.id);
-  }
+  formData.append("image", batchImage.file);
 
   let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl()}/api/v1/batches/text-extractions`, {
+    response = await fetch(`${apiBaseUrl()}/api/v1/images/text-extraction`, {
       body: formData,
       method: "POST",
     });
@@ -91,15 +150,70 @@ export async function extractBatchImages(
 
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    if (isApiErrorResponse(body)) {
-      const code = body.error?.code;
-      const message = body.error?.message;
-      if (typeof code === "string" && typeof message === "string") {
-        throw new Error(message);
-      }
+    if (isApiErrorResponse(body) && typeof body.error?.message === "string") {
+      throw new Error(body.error.message);
     }
-    throw new Error("Tango Tori could not start this batch. Please try again.");
+    throw new Error("This page could not be processed. You can retry it later.");
   }
 
-  return body as BatchExtractionResponse;
+  return body as SingleImageExtractionResponse;
+}
+
+function progressFor(
+  batchImages: SelectedBatchImage[],
+  statuses: ExtractionProgressStatus[],
+): BatchExtractionProgress {
+  return {
+    completedImageCount: statuses.filter((status) => status !== "queued" && status !== "processing")
+      .length,
+    totalImageCount: batchImages.length,
+    images: batchImages.map((batchImage, index) => ({
+      imageId: batchImage.id,
+      fileName: batchImage.file.name,
+      order: index + 1,
+      status: statuses[index],
+    })),
+  };
+}
+
+export async function extractBatchImagesSequentially(
+  batchImages: SelectedBatchImage[],
+  onProgress: (progress: BatchExtractionProgress) => void,
+): Promise<BatchExtractionResponse> {
+  const statuses: ExtractionProgressStatus[] = batchImages.map(() => "queued");
+  const imageResults: BatchExtractionImageResult[] = [];
+  onProgress(progressFor(batchImages, statuses));
+
+  for (const [index, batchImage] of batchImages.entries()) {
+    statuses[index] = "processing";
+    onProgress(progressFor(batchImages, statuses));
+
+    try {
+      const extraction = await extractOneImage(batchImage);
+      const status =
+        extraction.uncertain_region_count > 0 || extraction.unmatched_region_count > 0
+          ? "needs-review"
+          : "completed";
+      statuses[index] = status;
+      imageResults.push({
+        image_id: batchImage.id,
+        file_name: extraction.file_name,
+        order: index + 1,
+        status,
+        extraction,
+      });
+    } catch (error) {
+      statuses[index] = "failed";
+      imageResults.push({
+        image_id: batchImage.id,
+        file_name: batchImage.file.name,
+        order: index + 1,
+        status: "failed",
+        error: processingError(error),
+      });
+    }
+    onProgress(progressFor(batchImages, statuses));
+  }
+
+  return { summary: summarizeBatch(imageResults), images: imageResults };
 }
