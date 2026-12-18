@@ -9,6 +9,7 @@ FastAPI service for Tango Tori. See the repository root `README.md` for setup an
 - `GET /api/v1/health` reports whether the service is running.
 - `POST /api/v1/images/highlight-detection` accepts one JPEG, PNG, or WebP image and returns candidate yellow-highlight regions. The image is processed in memory and is not permanently retained.
 - `POST /api/v1/images/text-extraction` runs full-page Japanese OCR and spatially matches OCR boxes to detected highlights. It returns matched, uncertain, and unmatched regions without discarding failed matches.
+- `POST /api/v1/batches/text-extractions` processes multiple submitted page images independently. It preserves image order and stable source IDs, returns per-image extraction reports, and preserves successful images when another image fails validation or processing.
 
 Text extraction keeps PaddleOCR's fine-grained text units so a highlight can select part of a long vertical column. A match returns `candidate_text` only when the primary expression is sufficiently trustworthy. Possible furigana is returned separately as `reading_text`, rejected guesses remain in `alternatives`, and `review_reasons` explain why a region needs correction. An inferred reading is not considered user-confirmed.
 

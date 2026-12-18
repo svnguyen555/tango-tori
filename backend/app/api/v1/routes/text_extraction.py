@@ -38,7 +38,7 @@ from app.services.image_validation import (
 )
 from app.services.ocr import OcrProcessingError, OcrProvider, OcrProviderUnavailableError
 from app.services.region_matching import RegionMatchingConfig
-from app.services.text_extraction import extract_highlighted_text
+from app.services.text_extraction import TextExtractionResult, extract_highlighted_text
 
 router = APIRouter()
 
@@ -73,6 +73,72 @@ def _service_error(status_code: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content={"error": {"code": code, "message": message}},
+    )
+
+
+def extraction_response(file_name: str, extraction: TextExtractionResult) -> TextExtractionResponse:
+    """Convert one service result into the public single-image extraction response."""
+    status_counts = {
+        status: sum(match.status == status for match in extraction.region_matches)
+        for status in ("matched", "uncertain", "unmatched")
+    }
+    return TextExtractionResponse(
+        file_name=file_name,
+        image_width=extraction.highlight_detection.image_width,
+        image_height=extraction.highlight_detection.image_height,
+        detected_region_count=len(extraction.highlight_detection.regions),
+        matched_region_count=status_counts["matched"],
+        uncertain_region_count=status_counts["uncertain"],
+        unmatched_region_count=status_counts["unmatched"],
+        ocr_blocks=[
+            OcrTextBlockResponse(
+                id=block.id,
+                text=block.text,
+                confidence=block.confidence,
+                bounding_box=_bounding_box_response(block.bounding_box),
+                polygon=[OcrPointResponse(x=point.x, y=point.y) for point in block.polygon],
+                orientation=block.orientation,
+                text_units=[
+                    OcrTextUnitResponse(
+                        id=unit.id,
+                        text=unit.text,
+                        confidence=unit.confidence,
+                        bounding_box=_bounding_box_response(unit.bounding_box),
+                    )
+                    for unit in block.text_units
+                ],
+            )
+            for block in extraction.ocr_page.blocks
+        ],
+        region_matches=[
+            HighlightTextMatchResponse(
+                highlight_region=_highlight_response(match.highlight_region),
+                status=match.status,
+                candidate_text=match.candidate_text,
+                reading_text=match.reading_text,
+                confidence=match.confidence,
+                used_fallback_ocr=match.used_fallback_ocr,
+                alternatives=[
+                    TextCandidateResponse(
+                        text=candidate.text,
+                        confidence=candidate.confidence,
+                        source=candidate.source,
+                        ocr_block_ids=[block.id for block in candidate.blocks],
+                    )
+                    for candidate in match.alternatives
+                ],
+                review_reasons=match.review_reasons,
+                ocr_matches=[
+                    MatchedOcrBlockResponse(
+                        ocr_block_id=ocr_match.block.id,
+                        overlap_ratio=ocr_match.overlap_ratio,
+                    )
+                    for ocr_match in match.ocr_matches
+                ],
+            )
+            for match in extraction.region_matches
+        ],
+        warnings=extraction.warnings,
     )
 
 
@@ -135,65 +201,4 @@ def extract_image_text(
         if image is not None:
             image.file.close()
 
-    status_counts = {
-        status: sum(match.status == status for match in extraction.region_matches)
-        for status in ("matched", "uncertain", "unmatched")
-    }
-    return TextExtractionResponse(
-        file_name=image.filename or "uploaded-image",
-        image_width=extraction.highlight_detection.image_width,
-        image_height=extraction.highlight_detection.image_height,
-        detected_region_count=len(extraction.highlight_detection.regions),
-        matched_region_count=status_counts["matched"],
-        uncertain_region_count=status_counts["uncertain"],
-        unmatched_region_count=status_counts["unmatched"],
-        ocr_blocks=[
-            OcrTextBlockResponse(
-                id=block.id,
-                text=block.text,
-                confidence=block.confidence,
-                bounding_box=_bounding_box_response(block.bounding_box),
-                polygon=[OcrPointResponse(x=point.x, y=point.y) for point in block.polygon],
-                orientation=block.orientation,
-                text_units=[
-                    OcrTextUnitResponse(
-                        id=unit.id,
-                        text=unit.text,
-                        confidence=unit.confidence,
-                        bounding_box=_bounding_box_response(unit.bounding_box),
-                    )
-                    for unit in block.text_units
-                ],
-            )
-            for block in extraction.ocr_page.blocks
-        ],
-        region_matches=[
-            HighlightTextMatchResponse(
-                highlight_region=_highlight_response(match.highlight_region),
-                status=match.status,
-                candidate_text=match.candidate_text,
-                reading_text=match.reading_text,
-                confidence=match.confidence,
-                used_fallback_ocr=match.used_fallback_ocr,
-                alternatives=[
-                    TextCandidateResponse(
-                        text=candidate.text,
-                        confidence=candidate.confidence,
-                        source=candidate.source,
-                        ocr_block_ids=[block.id for block in candidate.blocks],
-                    )
-                    for candidate in match.alternatives
-                ],
-                review_reasons=match.review_reasons,
-                ocr_matches=[
-                    MatchedOcrBlockResponse(
-                        ocr_block_id=ocr_match.block.id,
-                        overlap_ratio=ocr_match.overlap_ratio,
-                    )
-                    for ocr_match in match.ocr_matches
-                ],
-            )
-            for match in extraction.region_matches
-        ],
-        warnings=extraction.warnings,
-    )
+    return extraction_response(image.filename or "uploaded-image", extraction)

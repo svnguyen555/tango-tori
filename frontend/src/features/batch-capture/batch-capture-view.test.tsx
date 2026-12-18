@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+/** Verifies local image selection and explicit multi-image extraction on the batch capture page. */
+
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -6,8 +8,62 @@ import { MAX_IMAGE_SIZE_BYTES } from "@/lib/image-validation";
 
 import { BatchCaptureView } from "./batch-capture-view";
 
+const { extractBatchImages } = vi.hoisted(() => ({
+  extractBatchImages: vi.fn(),
+}));
+
+vi.mock("@/lib/batch-extraction-api", () => ({ extractBatchImages }));
+
 const createObjectUrl = vi.fn<(file: Blob) => string>();
 const revokeObjectUrl = vi.fn<(url: string) => void>();
+
+const successfulBatchResult = {
+  summary: {
+    image_count: 2,
+    completed_image_count: 1,
+    needs_review_image_count: 0,
+    failed_image_count: 1,
+    detected_region_count: 1,
+    extracted_word_count: 1,
+    uncertain_region_count: 0,
+    unmatched_region_count: 0,
+  },
+  images: [
+    {
+      image_id: "first-image",
+      file_name: "page-one.jpg",
+      order: 1,
+      status: "completed" as const,
+      extraction: {
+        detected_region_count: 1,
+        matched_region_count: 1,
+        uncertain_region_count: 0,
+        unmatched_region_count: 0,
+        region_matches: [
+          {
+            status: "matched" as const,
+            candidate_text: "経験",
+            reading_text: null,
+            confidence: 0.96,
+            used_fallback_ocr: false,
+            review_reasons: [],
+          },
+        ],
+        warnings: [],
+      },
+    },
+    {
+      image_id: "second-image",
+      file_name: "page-two.jpg",
+      order: 2,
+      status: "failed" as const,
+      error: {
+        code: "image-processing-failed",
+        message: "This page could not be processed. You can retry it later.",
+      },
+    },
+  ],
+};
 
 function createImageFile(name: string, type = "image/jpeg", size = 1024): File {
   const file = new File(["image"], name, { type });
@@ -35,6 +91,7 @@ function getSelectedImageNames(): string[] {
 beforeEach(() => {
   createObjectUrl.mockReset();
   revokeObjectUrl.mockReset();
+  extractBatchImages.mockReset();
   createObjectUrl.mockImplementation((file) => `blob:${(file as File).name}`);
 
   Object.defineProperty(URL, "createObjectURL", {
@@ -54,7 +111,7 @@ describe("BatchCaptureView", () => {
     expect(screen.getByRole("heading", { name: "No page photos selected yet" })).toBeVisible();
     expect(screen.getByText("0", { selector: "p" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Extract highlighted words" })).toBeDisabled();
-    expect(screen.getByText(/selected files have not left this browser/i)).toBeVisible();
+    expect(screen.getByText(/stay in this browser until you explicitly start extraction/i)).toBeVisible();
   });
 
   it("selects multiple images and displays them in selection order", async () => {
@@ -142,5 +199,39 @@ describe("BatchCaptureView", () => {
 
     expect(revokeObjectUrl).toHaveBeenCalledWith("blob:page-one.jpg");
     expect(revokeObjectUrl).toHaveBeenCalledWith("blob:page-two.jpg");
+  });
+
+  it("submits selected images in their displayed order and shows per-image results", async () => {
+    const user = userEvent.setup();
+    extractBatchImages.mockResolvedValue(successfulBatchResult);
+    render(<BatchCaptureView />);
+    const firstImage = createImageFile("page-one.jpg");
+    const secondImage = createImageFile("page-two.jpg");
+
+    await user.upload(getFileInput(), [firstImage, secondImage]);
+    await user.click(screen.getByRole("button", { name: "Move page-two.jpg up" }));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    await waitFor(() => expect(extractBatchImages).toHaveBeenCalledTimes(1));
+    expect(extractBatchImages).toHaveBeenCalledWith([
+      expect.objectContaining({ file: secondImage }),
+      expect.objectContaining({ file: firstImage }),
+    ]);
+    expect(await screen.findByRole("heading", { name: "Batch extraction report" })).toBeVisible();
+    expect(screen.getByText("経験")).toBeVisible();
+    expect(screen.getByText("This page could not be processed. You can retry it later.")).toBeVisible();
+  });
+
+  it("shows a recoverable error when the processing service cannot be reached", async () => {
+    const user = userEvent.setup();
+    extractBatchImages.mockRejectedValue(new Error("Tango Tori could not reach the local processing service."));
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Tango Tori could not reach the local processing service.",
+    );
   });
 });

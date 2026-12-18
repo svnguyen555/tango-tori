@@ -28,7 +28,7 @@ export function BatchImagePicker({
       </h2>
       <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[var(--muted)]">
         Select saved photos of physically highlighted Japanese pages. Your images stay
-        in this browser until you choose to extract them in a later phase.
+        in this browser until you explicitly start extraction.
       </p>
 
       <label

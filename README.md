@@ -4,7 +4,7 @@ Tango Tori is a mobile-first web application for turning highlighted vocabulary 
 
 Mobile responsiveness is an ongoing product requirement: every browser-facing feature and state must remain usable on an iPhone-sized viewport, with wider layouts treated as progressive enhancements.
 
-> **Project status:** Mobile batch image selection, processing domain contracts, calibrated yellow-highlight detection, and single-image Japanese OCR matching are implemented. Dictionary lookup, local persistence, and Anki export are not implemented yet.
+> **Project status:** Mobile batch selection, calibrated yellow-highlight detection, Japanese OCR matching, and independent multi-image batch extraction reports are implemented. Dictionary lookup, local persistence, sentence review, and Anki export are not implemented yet.
 
 ## Technology stack
 
@@ -81,6 +81,7 @@ uvicorn app.main:app --reload
 The API will be available at `http://localhost:8000`. Useful development endpoints:
 
 - `GET /api/v1/health` — application health check
+- `POST /api/v1/batches/text-extractions` — processes selected page images independently and returns per-image results
 - `/docs` — interactive OpenAPI documentation
 
 ## Environment variables
@@ -125,10 +126,11 @@ pytest
 2. Mobile batch image selection and organization
 3. Single-image highlight detection and OCR prototype
 4. Independent per-image batch processing and review reports
-5. Dictionary enrichment, duplicate handling, and local history
+5. Extraction review and correction interface
 6. Original sentence-context extraction and correction
-7. Anki package generation and download
-8. Testing, privacy cleanup, mobile-browser validation, and deployment
+7. Dictionary enrichment, duplicate handling, and local history
+8. Anki package generation and download
+9. Testing, privacy cleanup, mobile-browser validation, and deployment
 
 ## Privacy and data handling
 

@@ -2,10 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import {
+  extractBatchImages,
+  type BatchExtractionResponse,
+} from "@/lib/batch-extraction-api";
 import { MAX_BATCH_IMAGES, validateImageSelection } from "@/lib/image-validation";
 
 import { BatchImagePicker } from "./batch-image-picker";
 import type { ImageValidationError, SelectedBatchImage } from "./batch-capture.types";
+import { BatchResults } from "./batch-results";
 import { BatchSummary } from "./batch-summary";
 import { SelectedImageCard } from "./selected-image-card";
 
@@ -36,6 +41,9 @@ function createImageId(): string {
 export function BatchCaptureView() {
   const [batchImages, setBatchImages] = useState<SelectedBatchImage[]>([]);
   const [validationErrors, setValidationErrors] = useState<ImageValidationError[]>([]);
+  const [batchResults, setBatchResults] = useState<BatchExtractionResponse | null>(null);
+  const [extractionError, setExtractionError] = useState<string | null>(null);
+  const [isExtracting, setIsExtracting] = useState(false);
   const previewUrlsRef = useRef(new Set<string>());
 
   useEffect(() => {
@@ -69,6 +77,8 @@ export function BatchCaptureView() {
 
     setBatchImages((currentImages) => [...currentImages, ...newBatchImages]);
     setValidationErrors(errors);
+    setBatchResults(null);
+    setExtractionError(null);
   }
 
   function handleRemove(imageId: string) {
@@ -80,6 +90,27 @@ export function BatchCaptureView() {
       }
       return currentImages.filter((batchImage) => batchImage.id !== imageId);
     });
+    setBatchResults(null);
+    setExtractionError(null);
+  }
+
+  async function handleExtract() {
+    if (batchImages.length === 0 || isExtracting) {
+      return;
+    }
+
+    setIsExtracting(true);
+    setExtractionError(null);
+    setBatchResults(null);
+    try {
+      setBatchResults(await extractBatchImages(batchImages));
+    } catch (error) {
+      setExtractionError(
+        error instanceof Error ? error.message : "Tango Tori could not process this batch.",
+      );
+    } finally {
+      setIsExtracting(false);
+    }
   }
 
   function handlePreviewError(imageId: string) {
@@ -229,8 +260,27 @@ export function BatchCaptureView() {
             )}
           </div>
 
-          <BatchSummary imageCount={batchImages.length} />
+          <BatchSummary
+            imageCount={batchImages.length}
+            isExtracting={isExtracting}
+            onExtract={handleExtract}
+          />
         </div>
+
+        {extractionError ? (
+          <section
+            aria-labelledby="extraction-error-heading"
+            className="mt-8 rounded-2xl border border-[var(--error-line)] bg-[var(--error-soft)] p-4"
+            role="alert"
+          >
+            <h2 id="extraction-error-heading" className="font-bold text-[var(--error)]">
+              Batch extraction could not start
+            </h2>
+            <p className="mt-1 text-sm leading-6 text-[var(--error)]">{extractionError}</p>
+          </section>
+        ) : null}
+
+        {batchResults ? <BatchResults results={batchResults} /> : null}
       </div>
     </main>
   );
