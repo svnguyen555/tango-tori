@@ -41,6 +41,12 @@ class TextCandidateResponse(BaseModel):
     ocr_block_ids: list[str]
 
 
+class SentenceContextResponse(BaseModel):
+    text: str | None
+    status: Literal["high-confidence", "needs-review", "possibly-incomplete", "not-found"]
+    review_reasons: list[str]
+
+
 class HighlightTextMatchResponse(BaseModel):
     highlight_region: HighlightedRegionResponse
     status: Literal["matched", "uncertain", "unmatched"]
@@ -48,6 +54,7 @@ class HighlightTextMatchResponse(BaseModel):
     reading_text: str | None
     confidence: float | None = Field(default=None, ge=0, le=1)
     used_fallback_ocr: bool
+    sentence_context: SentenceContextResponse
     alternatives: list[TextCandidateResponse]
     review_reasons: list[
         Literal[

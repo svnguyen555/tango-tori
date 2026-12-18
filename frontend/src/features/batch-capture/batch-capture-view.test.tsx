@@ -22,7 +22,7 @@ const createObjectUrl = vi.fn<(file: Blob) => string>();
 const revokeObjectUrl = vi.fn<(url: string) => void>();
 const scrollIntoView = vi.fn();
 
-const successfulBatchResult = {
+const successfulBatchResult: BatchExtractionResponse = {
   summary: {
     image_count: 2,
     completed_image_count: 1,
@@ -52,6 +52,11 @@ const successfulBatchResult = {
             confidence: 0.96,
             used_fallback_ocr: false,
             review_reasons: [],
+            sentence_context: {
+              text: "経験を積んだ。",
+              status: "high-confidence" as const,
+              review_reasons: [],
+            },
           },
         ],
         warnings: [],
@@ -100,6 +105,11 @@ const reviewBatchResult: BatchExtractionResponse = {
             confidence: 0.987,
             used_fallback_ocr: true,
             review_reasons: [],
+            sentence_context: {
+              text: "彼女は厭わずにも進んだ。",
+              status: "needs-review" as const,
+              review_reasons: ["The source word or OCR confidence needs review."],
+            },
           },
           {
             status: "uncertain",
@@ -108,6 +118,11 @@ const reviewBatchResult: BatchExtractionResponse = {
             confidence: 0.24,
             used_fallback_ocr: false,
             review_reasons: ["low-ocr-confidence"],
+            sentence_context: {
+              text: null,
+              status: "not-found" as const,
+              review_reasons: ["The highlighted word could not be located in full-page OCR text."],
+            },
           },
         ],
         warnings: ["1 highlighted region needs OCR review."],
@@ -371,5 +386,30 @@ describe("BatchCaptureView", () => {
     expect(screen.getByText("反射的")).toBeVisible();
     expect(screen.getByText("1 extracted word")).toBeVisible();
     expect(screen.getByText("Manually added")).toBeVisible();
+  });
+
+  it("labels sentence context as manually edited when a user corrects it", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(reviewBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("review-page.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    await user.click(
+      within(resultsSection).getByRole("button", { name: "Edit context for 厭わずにも" }),
+    );
+    const contextInput = screen.getByRole("textbox", { name: "Correct sentence context" });
+    await user.clear(contextInput);
+    await user.type(contextInput, "彼女は厭わずに進んだ。");
+    await user.click(screen.getByRole("button", { name: "Save corrected sentence context" }));
+
+    expect(screen.getByText("彼女は厭わずに進んだ。")).toBeVisible();
+    expect(screen.getByText("Original context: 彼女は厭わずにも進んだ。")).toBeVisible();
+    expect(screen.getByText("Context: manually edited")).toBeVisible();
   });
 });

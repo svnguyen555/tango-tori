@@ -1,6 +1,6 @@
 """Runs highlight detection, full-page OCR, and spatial text matching for one image."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.services.fallback_ocr import FallbackOcrConfig, retry_highlight_ocr
 from app.services.highlight_detection import (
@@ -15,6 +15,7 @@ from app.services.region_matching import (
     RegionMatchingConfig,
     match_ocr_to_highlights,
 )
+from app.services.sentence_context import extract_sentence_contexts
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,11 @@ def extract_highlighted_text(
         if fallback_result.match.used_fallback_ocr:
             ocr_page.blocks.extend(fallback_result.blocks)
         fallback_warnings.extend(fallback_result.warnings)
+    sentence_contexts = extract_sentence_contexts(ocr_page.blocks, region_matches)
+    region_matches = [
+        replace(match, sentence_context=context)
+        for match, context in zip(region_matches, sentence_contexts, strict=True)
+    ]
     unmatched_count = sum(match.status == "unmatched" for match in region_matches)
     uncertain_count = sum(match.status == "uncertain" for match in region_matches)
     warnings = [*highlight_detection.warnings, *ocr_page.warnings, *fallback_warnings]

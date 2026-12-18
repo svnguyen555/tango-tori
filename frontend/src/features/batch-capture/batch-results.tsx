@@ -14,6 +14,15 @@ type EditableRegionMatch = HighlightMatch & {
   editedText: string;
   reviewStatus: ReviewStatus;
   source: "extracted" | "manual";
+  originalSentenceContext: string | null;
+  editedSentenceContext: string;
+  sentenceContextStatus:
+    | "high-confidence"
+    | "needs-review"
+    | "possibly-incomplete"
+    | "not-found"
+    | "manually-edited";
+  sentenceContextReviewReasons: string[];
 };
 
 type EditableImageResult = {
@@ -66,6 +75,10 @@ function toEditableImageResult(imageResult: BatchExtractionImageResult): Editabl
       editedText: regionMatch.candidate_text ?? "",
       reviewStatus: "unreviewed",
       source: "extracted",
+      originalSentenceContext: regionMatch.sentence_context?.text ?? null,
+      editedSentenceContext: regionMatch.sentence_context?.text ?? "",
+      sentenceContextStatus: regionMatch.sentence_context?.status ?? "not-found",
+      sentenceContextReviewReasons: regionMatch.sentence_context?.review_reasons ?? [],
     })),
     warnings: imageResult.extraction.warnings,
   };
@@ -92,6 +105,27 @@ function reviewReasonLabel(reviewReason: string): string {
   return labels[reviewReason] ?? "This result needs review.";
 }
 
+function sentenceContextStatusLabel(status: EditableRegionMatch["sentenceContextStatus"]): string {
+  const labels: Record<EditableRegionMatch["sentenceContextStatus"], string> = {
+    "high-confidence": "Context: high confidence",
+    "needs-review": "Context: needs review",
+    "possibly-incomplete": "Context: possibly incomplete",
+    "not-found": "Context: not found",
+    "manually-edited": "Context: manually edited",
+  };
+  return labels[status];
+}
+
+function sentenceContextStatusClass(status: EditableRegionMatch["sentenceContextStatus"]): string {
+  if (status === "high-confidence") {
+    return "bg-[var(--sage-soft)] text-[var(--sage-dark)]";
+  }
+  if (status === "not-found") {
+    return "bg-[var(--error-soft)] text-[var(--error)]";
+  }
+  return "bg-[var(--accent-soft)] text-[var(--accent-dark)]";
+}
+
 function countExtractedWords(imageResult: EditableImageResult): number {
   return imageResult.matches.filter(
     (match) => match.reviewStatus !== "dismissed" && match.editedText.trim().length > 0,
@@ -113,6 +147,7 @@ function createReviewState(results: BatchExtractionResponse): EditableImageResul
 function BatchResultsContent({ results }: BatchResultsProps) {
   const [images, setImages] = useState<EditableImageResult[]>(() => createReviewState(results));
   const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
+  const [editingContextRegionId, setEditingContextRegionId] = useState<string | null>(null);
   const [manualTextByImageId, setManualTextByImageId] = useState<Record<string, string>>({});
 
   const summary = useMemo(() => {
@@ -158,6 +193,17 @@ function BatchResultsContent({ results }: BatchResultsProps) {
     setEditingRegionId(null);
   }
 
+  function saveSentenceContextEdit(imageId: string, matchId: string) {
+    updateMatch(imageId, matchId, (match) => ({
+      ...match,
+      editedSentenceContext: match.editedSentenceContext.trim(),
+      sentenceContextStatus: "manually-edited",
+      sentenceContextReviewReasons: [],
+      reviewStatus: "reviewed",
+    }));
+    setEditingContextRegionId(null);
+  }
+
   function addManualWord(imageId: string) {
     const text = manualTextByImageId[imageId]?.trim();
     if (!text) {
@@ -183,6 +229,10 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                   review_reasons: [],
                   reviewStatus: "reviewed",
                   source: "manual",
+                  originalSentenceContext: null,
+                  editedSentenceContext: "",
+                  sentenceContextStatus: "not-found",
+                  sentenceContextReviewReasons: [],
                 },
               ],
             }
@@ -288,6 +338,7 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                     <ul className="mt-3 space-y-3">
                       {imageResult.matches.map((match) => {
                         const isEditing = editingRegionId === match.id;
+                        const isEditingContext = editingContextRegionId === match.id;
                         const isDismissed = match.reviewStatus === "dismissed";
                         return (
                           <li
@@ -340,6 +391,53 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                     ))}
                                   </ul>
                                 ) : null}
+                                 {match.source === "extracted" && !isDismissed ? (
+                                   <div className="mt-3 border-t border-[var(--line)] pt-3">
+                                     <div className="flex flex-wrap items-center justify-between gap-2">
+                                       <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                                         Sentence context
+                                       </p>
+                                       <span
+                                         className={`rounded-full px-2.5 py-1 text-xs font-bold ${sentenceContextStatusClass(match.sentenceContextStatus)}`}
+                                       >
+                                         {sentenceContextStatusLabel(match.sentenceContextStatus)}
+                                       </span>
+                                     </div>
+                                     {isEditingContext ? (
+                                       <label className="mt-2 block">
+                                         <span className="sr-only">Correct sentence context</span>
+                                         <textarea
+                                           autoFocus
+                                           className="min-h-24 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 py-2 text-base leading-6 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                           onChange={(event) =>
+                                             updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                               ...currentMatch,
+                                               editedSentenceContext: event.target.value,
+                                             }))
+                                           }
+                                           value={match.editedSentenceContext}
+                                         />
+                                       </label>
+                                     ) : (
+                                       <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[var(--ink)]">
+                                         {match.editedSentenceContext || "No sentence context was found."}
+                                       </p>
+                                     )}
+                                     {match.originalSentenceContext &&
+                                     match.originalSentenceContext !== match.editedSentenceContext ? (
+                                       <p className="mt-2 text-sm text-[var(--muted)]">
+                                         Original context: {match.originalSentenceContext}
+                                       </p>
+                                     ) : null}
+                                     {match.sentenceContextReviewReasons.length > 0 ? (
+                                       <ul className="mt-2 space-y-1 text-sm leading-6 text-[var(--accent-dark)]">
+                                         {match.sentenceContextReviewReasons.map((reason) => (
+                                           <li key={reason}>{reason}</li>
+                                         ))}
+                                       </ul>
+                                     ) : null}
+                                   </div>
+                                 ) : null}
                               </div>
                               <div className="flex flex-wrap gap-2">
                                 {isEditing ? (
@@ -383,6 +481,41 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                   </button>
                                 ) : (
                                   <>
+                                    {isEditingContext ? (
+                                      <>
+                                        <button
+                                          aria-label="Save corrected sentence context"
+                                          className="min-h-11 rounded-xl bg-[var(--ink)] px-3 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                          onClick={() => saveSentenceContextEdit(imageResult.imageId, match.id)}
+                                          type="button"
+                                        >
+                                          Save context
+                                        </button>
+                                        <button
+                                          aria-label="Cancel sentence context correction"
+                                          className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                          onClick={() => {
+                                            updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                              ...currentMatch,
+                                              editedSentenceContext: currentMatch.originalSentenceContext ?? "",
+                                            }));
+                                            setEditingContextRegionId(null);
+                                          }}
+                                          type="button"
+                                        >
+                                          Cancel context
+                                        </button>
+                                      </>
+                                    ) : match.source === "extracted" ? (
+                                      <button
+                                        aria-label={`Edit context for ${match.editedText || "extracted word"}`}
+                                        className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                        onClick={() => setEditingContextRegionId(match.id)}
+                                        type="button"
+                                      >
+                                        Edit context
+                                      </button>
+                                    ) : null}
                                     <button
                                       aria-label={`Edit ${match.editedText || "extracted word"}`}
                                       className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"

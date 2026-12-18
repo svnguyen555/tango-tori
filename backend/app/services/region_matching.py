@@ -49,6 +49,7 @@ class HighlightTextMatch:
     ocr_matches: list[MatchedOcrBlock]
     confidence: float | None
     used_fallback_ocr: bool = False
+    sentence_context: object | None = None
 
 
 @dataclass(frozen=True)

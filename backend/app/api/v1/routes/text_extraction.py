@@ -20,6 +20,7 @@ from app.schemas.text_extraction import (
     OcrPointResponse,
     OcrTextBlockResponse,
     OcrTextUnitResponse,
+    SentenceContextResponse,
     TextCandidateResponse,
     TextExtractionResponse,
 )
@@ -118,6 +119,21 @@ def extraction_response(file_name: str, extraction: TextExtractionResult) -> Tex
                 reading_text=match.reading_text,
                 confidence=match.confidence,
                 used_fallback_ocr=match.used_fallback_ocr,
+                sentence_context=SentenceContextResponse(
+                    text=(
+                        match.sentence_context.text if match.sentence_context is not None else None
+                    ),
+                    status=(
+                        match.sentence_context.status
+                        if match.sentence_context is not None
+                        else "not-found"
+                    ),
+                    review_reasons=(
+                        match.sentence_context.review_reasons
+                        if match.sentence_context is not None
+                        else ["Sentence context was not generated."]
+                    ),
+                ),
                 alternatives=[
                     TextCandidateResponse(
                         text=candidate.text,
