@@ -70,6 +70,52 @@ const successfulBatchResult = {
   ],
 };
 
+const reviewBatchResult: BatchExtractionResponse = {
+  summary: {
+    image_count: 1,
+    completed_image_count: 0,
+    needs_review_image_count: 1,
+    failed_image_count: 0,
+    detected_region_count: 2,
+    extracted_word_count: 1,
+    uncertain_region_count: 1,
+    unmatched_region_count: 0,
+  },
+  images: [
+    {
+      image_id: "review-image",
+      file_name: "review-page.jpg",
+      order: 1,
+      status: "needs-review",
+      extraction: {
+        detected_region_count: 2,
+        matched_region_count: 1,
+        uncertain_region_count: 1,
+        unmatched_region_count: 0,
+        region_matches: [
+          {
+            status: "matched",
+            candidate_text: "厭わずにも",
+            reading_text: "いと",
+            confidence: 0.987,
+            used_fallback_ocr: true,
+            review_reasons: [],
+          },
+          {
+            status: "uncertain",
+            candidate_text: null,
+            reading_text: null,
+            confidence: 0.24,
+            used_fallback_ocr: false,
+            review_reasons: ["low-ocr-confidence"],
+          },
+        ],
+        warnings: ["1 highlighted region needs OCR review."],
+      },
+    },
+  ],
+};
+
 function createImageFile(name: string, type = "image/jpeg", size = 1024): File {
   const file = new File(["image"], name, { type });
   Object.defineProperty(file, "size", { value: size });
@@ -275,5 +321,55 @@ describe("BatchCaptureView", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Tango Tori could not reach the local processing service.",
     );
+  });
+
+  it("preserves original OCR text when a user corrects an extracted word", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(reviewBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("review-page.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    await user.click(within(resultsSection).getByRole("button", { name: "Edit 厭わずにも" }));
+    const correctionInput = screen.getByRole("textbox", { name: "Correct extracted word" });
+    await user.clear(correctionInput);
+    await user.type(correctionInput, "厭わずに");
+    await user.click(screen.getByRole("button", { name: "Save corrected word" }));
+
+    expect(screen.getByText("厭わずに")).toBeVisible();
+    expect(screen.getByText("Original OCR: 厭わずにも")).toBeVisible();
+  });
+
+  it("updates a page report when a user removes a result and manually adds a word", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(reviewBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("review-page.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    await user.click(within(resultsSection).getByRole("button", { name: "Remove 厭わずにも" }));
+
+    expect(screen.getByText("Dismissed region")).toBeVisible();
+    expect(screen.getByText("0 extracted words")).toBeVisible();
+
+    await user.type(
+      within(resultsSection).getByRole("textbox", { name: "Manually add a word for review-page.jpg" }),
+      "反射的",
+    );
+    await user.click(within(resultsSection).getByRole("button", { name: "Add word" }));
+
+    expect(screen.getByText("反射的")).toBeVisible();
+    expect(screen.getByText("1 extracted word")).toBeVisible();
+    expect(screen.getByText("Manually added")).toBeVisible();
   });
 });

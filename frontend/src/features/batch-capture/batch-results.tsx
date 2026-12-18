@@ -1,12 +1,77 @@
-/** Shows extraction counts, words, review needs, and failures for each source page image. */
+"use client";
 
-import type { BatchExtractionResponse } from "@/lib/batch-extraction-api";
+/** Shows editable extraction results inside each source page's existing report card. */
+
+import { useMemo, useState } from "react";
+
+import type { BatchExtractionImageResult, BatchExtractionResponse, HighlightMatch } from "@/lib/batch-extraction-api";
+
+type ReviewStatus = "unreviewed" | "reviewed" | "dismissed";
+
+type EditableRegionMatch = HighlightMatch & {
+  id: string;
+  originalOcrText: string | null;
+  editedText: string;
+  reviewStatus: ReviewStatus;
+  source: "extracted" | "manual";
+};
+
+type EditableImageResult = {
+  imageId: string;
+  fileName: string;
+  order: number;
+  status: "completed" | "needs-review" | "failed";
+  error?: { code: string; message: string };
+  detectedRegionCount: number;
+  matches: EditableRegionMatch[];
+  warnings: string[];
+};
 
 type BatchResultsProps = {
   results: BatchExtractionResponse;
 };
 
-function statusLabel(status: "completed" | "needs-review" | "failed"): string {
+function createRegionId(imageId: string, regionIndex: number): string {
+  return `${imageId}-region-${regionIndex + 1}`;
+}
+
+function createManualRegionId(imageId: string): string {
+  return `${imageId}-manual-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`;
+}
+
+function toEditableImageResult(imageResult: BatchExtractionImageResult): EditableImageResult {
+  if (imageResult.status === "failed") {
+    return {
+      imageId: imageResult.image_id,
+      fileName: imageResult.file_name,
+      order: imageResult.order,
+      status: "failed",
+      error: imageResult.error,
+      detectedRegionCount: 0,
+      matches: [],
+      warnings: [],
+    };
+  }
+
+  return {
+    imageId: imageResult.image_id,
+    fileName: imageResult.file_name,
+    order: imageResult.order,
+    status: imageResult.status,
+    detectedRegionCount: imageResult.extraction.detected_region_count,
+    matches: imageResult.extraction.region_matches.map((regionMatch, regionIndex) => ({
+      ...regionMatch,
+      id: createRegionId(imageResult.image_id, regionIndex),
+      originalOcrText: regionMatch.candidate_text,
+      editedText: regionMatch.candidate_text ?? "",
+      reviewStatus: "unreviewed",
+      source: "extracted",
+    })),
+    warnings: imageResult.extraction.warnings,
+  };
+}
+
+function statusLabel(status: EditableImageResult["status"]): string {
   if (status === "completed") {
     return "Completed";
   }
@@ -16,7 +81,117 @@ function statusLabel(status: "completed" | "needs-review" | "failed"): string {
   return "Failed";
 }
 
-export function BatchResults({ results }: BatchResultsProps) {
+function reviewReasonLabel(reviewReason: string): string {
+  const labels: Record<string, string> = {
+    "ambiguous-candidates": "Several OCR candidates may fit this highlight.",
+    "low-ocr-confidence": "OCR confidence was low.",
+    "possible-furigana-only": "Only furigana may have been recognized.",
+    "uncertain-highlight-detection": "The highlight itself was uncertain.",
+    "unmatched-highlight": "No usable OCR text matched this highlight.",
+  };
+  return labels[reviewReason] ?? "This result needs review.";
+}
+
+function countExtractedWords(imageResult: EditableImageResult): number {
+  return imageResult.matches.filter(
+    (match) => match.reviewStatus !== "dismissed" && match.editedText.trim().length > 0,
+  ).length;
+}
+
+function countReviewItems(imageResult: EditableImageResult): number {
+  return imageResult.matches.filter(
+    (match) =>
+      match.reviewStatus === "unreviewed" &&
+      (match.status !== "matched" || match.review_reasons.length > 0),
+  ).length;
+}
+
+function createReviewState(results: BatchExtractionResponse): EditableImageResult[] {
+  return results.images.map(toEditableImageResult);
+}
+
+function BatchResultsContent({ results }: BatchResultsProps) {
+  const [images, setImages] = useState<EditableImageResult[]>(() => createReviewState(results));
+  const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
+  const [manualTextByImageId, setManualTextByImageId] = useState<Record<string, string>>({});
+
+  const summary = useMemo(() => {
+    const successfulImages = images.filter((image) => image.status !== "failed");
+    return {
+      imageCount: images.length,
+      detectedRegionCount: successfulImages.reduce(
+        (count, image) => count + image.detectedRegionCount,
+        0,
+      ),
+      extractedWordCount: successfulImages.reduce(
+        (count, image) => count + countExtractedWords(image),
+        0,
+      ),
+      needsReviewImageCount: successfulImages.filter((image) => countReviewItems(image) > 0).length,
+      failedImageCount: images.length - successfulImages.length,
+    };
+  }, [images]);
+
+  function updateMatch(
+    imageId: string,
+    matchId: string,
+    update: (match: EditableRegionMatch) => EditableRegionMatch,
+  ) {
+    setImages((currentImages) =>
+      currentImages.map((image) =>
+        image.imageId === imageId
+          ? {
+              ...image,
+              matches: image.matches.map((match) => (match.id === matchId ? update(match) : match)),
+            }
+          : image,
+      ),
+    );
+  }
+
+  function saveEdit(imageId: string, matchId: string) {
+    updateMatch(imageId, matchId, (match) => ({
+      ...match,
+      editedText: match.editedText.trim(),
+      reviewStatus: "reviewed",
+    }));
+    setEditingRegionId(null);
+  }
+
+  function addManualWord(imageId: string) {
+    const text = manualTextByImageId[imageId]?.trim();
+    if (!text) {
+      return;
+    }
+
+    setImages((currentImages) =>
+      currentImages.map((image) =>
+        image.imageId === imageId
+          ? {
+              ...image,
+              matches: [
+                ...image.matches,
+                {
+                  id: createManualRegionId(imageId),
+                  status: "matched",
+                  candidate_text: text,
+                  originalOcrText: null,
+                  editedText: text,
+                  reading_text: null,
+                  confidence: null,
+                  used_fallback_ocr: false,
+                  review_reasons: [],
+                  reviewStatus: "reviewed",
+                  source: "manual",
+                },
+              ],
+            }
+          : image,
+      ),
+    );
+    setManualTextByImageId((currentValues) => ({ ...currentValues, [imageId]: "" }));
+  }
+
   return (
     <section aria-labelledby="batch-results-heading" className="mt-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -30,116 +205,260 @@ export function BatchResults({ results }: BatchResultsProps) {
           </h2>
         </div>
         <p className="text-sm font-semibold text-[var(--muted)]">
-          {results.summary.extracted_word_count} extracted {results.summary.extracted_word_count === 1 ? "word" : "words"}
+          {summary.extractedWordCount} extracted {summary.extractedWordCount === 1 ? "word" : "words"}
         </p>
       </div>
 
       <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
           <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">Pages</dt>
-          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{results.summary.image_count}</dd>
+          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{summary.imageCount}</dd>
         </div>
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
           <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">Highlights</dt>
-          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{results.summary.detected_region_count}</dd>
+          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{summary.detectedRegionCount}</dd>
         </div>
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
           <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">Review</dt>
-          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{results.summary.needs_review_image_count}</dd>
+          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{summary.needsReviewImageCount}</dd>
         </div>
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
           <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">Failed</dt>
-          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{results.summary.failed_image_count}</dd>
+          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{summary.failedImageCount}</dd>
         </div>
       </dl>
 
       <ol className="mt-6 space-y-4">
-        {results.images.map((imageResult) => {
+        {images.map((imageResult) => {
           const isFailure = imageResult.status === "failed";
-          const extractions = isFailure
-            ? []
-            : imageResult.extraction.region_matches.filter(
-                (regionMatch) => regionMatch.candidate_text !== null,
-              );
+          const extractedWordCount = countExtractedWords(imageResult);
+          const reviewItemCount = countReviewItems(imageResult);
           return (
             <li
               className="rounded-[1.5rem] border border-[var(--line)] bg-[var(--paper)] p-5"
-              key={imageResult.image_id}
+              key={imageResult.imageId}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[var(--muted)]">Page {imageResult.order}</p>
-                  <h3 className="truncate text-lg font-bold text-[var(--ink)]" title={imageResult.file_name}>
-                    {imageResult.file_name}
+                  <h3 className="truncate text-lg font-bold text-[var(--ink)]" title={imageResult.fileName}>
+                    {imageResult.fileName}
                   </h3>
                 </div>
                 <span
                   className={
                     isFailure
                       ? "rounded-full bg-[var(--error-soft)] px-3 py-1.5 text-sm font-bold text-[var(--error)]"
-                      : imageResult.status === "needs-review"
+                      : reviewItemCount > 0
                         ? "rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-sm font-bold text-[var(--accent-dark)]"
                         : "rounded-full bg-[var(--sage-soft)] px-3 py-1.5 text-sm font-bold text-[var(--sage-dark)]"
                   }
                 >
-                  {statusLabel(imageResult.status)}
+                  {isFailure ? statusLabel(imageResult.status) : reviewItemCount > 0 ? "Needs review" : "Reviewed"}
                 </span>
               </div>
 
               {isFailure ? (
                 <p className="mt-4 rounded-xl bg-[var(--error-soft)] p-3 text-sm leading-6 text-[var(--error)]">
-                  {imageResult.error.message}
+                  {imageResult.error?.message}
                 </p>
               ) : (
                 <>
                   <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                     <div>
                       <dt className="text-[var(--muted)]">Detected regions</dt>
-                      <dd className="mt-1 font-bold text-[var(--ink)]">
-                        {imageResult.extraction.detected_region_count}
-                      </dd>
+                      <dd className="mt-1 font-bold text-[var(--ink)]">{imageResult.detectedRegionCount}</dd>
                     </div>
                     <div>
                       <dt className="text-[var(--muted)]">Extracted words</dt>
-                      <dd className="mt-1 font-bold text-[var(--ink)]">{extractions.length}</dd>
+                      <dd className="mt-1 font-bold text-[var(--ink)]">{extractedWordCount}</dd>
                     </div>
                     <div>
                       <dt className="text-[var(--muted)]">Needs review</dt>
-                      <dd className="mt-1 font-bold text-[var(--ink)]">
-                        {imageResult.extraction.uncertain_region_count}
-                      </dd>
+                      <dd className="mt-1 font-bold text-[var(--ink)]">{reviewItemCount}</dd>
                     </div>
                     <div>
-                      <dt className="text-[var(--muted)]">Unmatched</dt>
-                      <dd className="mt-1 font-bold text-[var(--ink)]">
-                        {imageResult.extraction.unmatched_region_count}
-                      </dd>
+                      <dt className="text-[var(--muted)]">Original status</dt>
+                      <dd className="mt-1 font-bold text-[var(--ink)]">{statusLabel(imageResult.status)}</dd>
                     </div>
                   </dl>
 
                   <div className="mt-5 border-t border-[var(--line)] pt-4">
-                    <h4 className="font-bold text-[var(--ink)]">Extracted words from this page</h4>
-                    {extractions.length > 0 ? (
-                      <ul className="mt-3 flex flex-wrap gap-2">
-                        {extractions.map((regionMatch, index) => (
+                    <h4 className="font-bold text-[var(--ink)]">Words from this page</h4>
+                    <ul className="mt-3 space-y-3">
+                      {imageResult.matches.map((match) => {
+                        const isEditing = editingRegionId === match.id;
+                        const isDismissed = match.reviewStatus === "dismissed";
+                        return (
                           <li
-                            className="rounded-full bg-[var(--accent-soft)] px-3 py-1.5 text-sm font-semibold text-[var(--ink)]"
-                            key={`${imageResult.image_id}-${index}-${regionMatch.candidate_text}`}
+                            className={
+                              isDismissed
+                                ? "rounded-xl border border-dashed border-[var(--line-strong)] bg-[var(--background)] p-3 text-[var(--muted)]"
+                                : "rounded-xl border border-[var(--line)] bg-[var(--background)] p-3"
+                            }
+                            key={match.id}
                           >
-                            {regionMatch.candidate_text}
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                                  {match.source === "manual" ? "Manually added" : "Highlighted region"}
+                                </p>
+                                {isEditing ? (
+                                  <label className="mt-2 block">
+                                    <span className="sr-only">Correct extracted word</span>
+                                    <input
+                                      autoFocus
+                                      className="min-h-11 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 text-base font-semibold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                      onChange={(event) =>
+                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                          ...currentMatch,
+                                          editedText: event.target.value,
+                                        }))
+                                      }
+                                      value={match.editedText}
+                                    />
+                                  </label>
+                                ) : (
+                                  <p className="mt-1 break-words text-lg font-bold text-[var(--ink)]">
+                                    {isDismissed ? "Dismissed region" : match.editedText || "No word entered"}
+                                  </p>
+                                )}
+                                {match.originalOcrText && match.originalOcrText !== match.editedText ? (
+                                  <p className="mt-1 text-sm text-[var(--muted)]">
+                                    Original OCR: {match.originalOcrText}
+                                  </p>
+                                ) : null}
+                                {match.reading_text ? (
+                                  <p className="mt-1 text-sm text-[var(--muted)]">
+                                    Possible reading: {match.reading_text}
+                                  </p>
+                                ) : null}
+                                {match.review_reasons.length > 0 && !isDismissed ? (
+                                  <ul className="mt-2 space-y-1 text-sm leading-6 text-[var(--accent-dark)]">
+                                    {match.review_reasons.map((reason) => (
+                                      <li key={reason}>{reviewReasonLabel(reason)}</li>
+                                    ))}
+                                  </ul>
+                                ) : null}
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {isEditing ? (
+                                  <>
+                                    <button
+                                      aria-label="Save corrected word"
+                                      className="min-h-11 rounded-xl bg-[var(--ink)] px-3 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                      onClick={() => saveEdit(imageResult.imageId, match.id)}
+                                      type="button"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      aria-label="Cancel word correction"
+                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                      onClick={() => {
+                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                          ...currentMatch,
+                                          editedText: currentMatch.originalOcrText ?? "",
+                                        }));
+                                        setEditingRegionId(null);
+                                      }}
+                                      type="button"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : isDismissed ? (
+                                  <button
+                                    aria-label="Restore dismissed region"
+                                    className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                    onClick={() =>
+                                      updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                        ...currentMatch,
+                                        reviewStatus: "unreviewed",
+                                      }))
+                                    }
+                                    type="button"
+                                  >
+                                    Restore
+                                  </button>
+                                ) : (
+                                  <>
+                                    <button
+                                      aria-label={`Edit ${match.editedText || "extracted word"}`}
+                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                      onClick={() => setEditingRegionId(match.id)}
+                                      type="button"
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      aria-label={`Accept ${match.editedText || "extracted word"}`}
+                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                      onClick={() =>
+                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                          ...currentMatch,
+                                          reviewStatus: "reviewed",
+                                        }))
+                                      }
+                                      type="button"
+                                    >
+                                      {match.reviewStatus === "reviewed" ? "Reviewed" : "Accept"}
+                                    </button>
+                                    <button
+                                      aria-label={`Remove ${match.editedText || "highlighted region"}`}
+                                      className="min-h-11 rounded-xl border border-[var(--error-line)] px-3 text-sm font-bold text-[var(--error)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+                                      onClick={() =>
+                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                          ...currentMatch,
+                                          reviewStatus: "dismissed",
+                                        }))
+                                      }
+                                      type="button"
+                                    >
+                                      Remove
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </div>
                           </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="mt-2 text-sm text-[var(--muted)]">
-                        No confident word was extracted from this page yet.
-                      </p>
-                    )}
+                        );
+                      })}
+                    </ul>
+
+                    <form
+                      className="mt-4 flex flex-col gap-2 border-t border-[var(--line)] pt-4 sm:flex-row"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        addManualWord(imageResult.imageId);
+                      }}
+                    >
+                      <label className="min-w-0 flex-1">
+                        <span className="sr-only">Manually add a word for {imageResult.fileName}</span>
+                        <input
+                          className="min-h-11 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 text-base text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                          onChange={(event) =>
+                            setManualTextByImageId((currentValues) => ({
+                              ...currentValues,
+                              [imageResult.imageId]: event.target.value,
+                            }))
+                          }
+                          placeholder="Add a word manually"
+                          value={manualTextByImageId[imageResult.imageId] ?? ""}
+                        />
+                      </label>
+                      <button
+                        className="min-h-11 rounded-xl border border-[var(--ink)] px-4 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                        type="submit"
+                      >
+                        Add word
+                      </button>
+                    </form>
                   </div>
 
-                  {imageResult.extraction.warnings.length > 0 ? (
+                  {imageResult.warnings.length > 0 ? (
                     <ul className="mt-4 space-y-1 rounded-xl bg-[var(--accent-soft)] p-3 text-sm leading-6 text-[var(--ink)]">
-                      {imageResult.extraction.warnings.map((warning) => (
+                      {imageResult.warnings.map((warning) => (
                         <li key={warning}>{warning}</li>
                       ))}
                     </ul>
@@ -152,4 +471,12 @@ export function BatchResults({ results }: BatchResultsProps) {
       </ol>
     </section>
   );
+}
+
+export function BatchResults({ results }: BatchResultsProps) {
+  const resultKey = results.images
+    .map((image) => `${image.image_id}-${image.status}-${image.file_name}`)
+    .join("|");
+
+  return <BatchResultsContent key={resultKey} results={results} />;
 }
