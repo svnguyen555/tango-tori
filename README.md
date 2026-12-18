@@ -4,7 +4,7 @@ Tango Tori is a mobile-first web application for turning highlighted vocabulary 
 
 Mobile responsiveness is an ongoing product requirement: every browser-facing feature and state must remain usable on an iPhone-sized viewport, with wider layouts treated as progressive enhancements.
 
-> **Project status:** Mobile batch selection, calibrated yellow-highlight detection, Japanese OCR matching, and independent multi-image batch extraction reports are implemented. Dictionary lookup, local persistence, sentence review, and Anki export are not implemented yet.
+> **Project status:** Mobile batch selection, calibrated yellow-highlight detection, Japanese OCR matching, sentence-context review, and local JMdict-backed dictionary lookup are implemented. Local persistence and Anki export are not implemented yet.
 
 ## Technology stack
 
@@ -13,7 +13,7 @@ Mobile responsiveness is an ongoing product requirement: every browser-facing fe
 - **Image processing:** OpenCV
 - **OCR:** PaddleOCR behind a replaceable local provider interface
 - **Planned browser persistence:** IndexedDB through Dexie.js
-- **Planned dictionary source:** JMdict behind a provider abstraction
+- **Dictionary source:** Local JMdict data behind a provider abstraction
 - **Planned output:** Downloadable Anki `.apkg` files
 
 ## Repository structure

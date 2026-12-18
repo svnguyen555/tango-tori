@@ -10,6 +10,7 @@ FastAPI service for Tango Tori. See the repository root `README.md` for setup an
 - `POST /api/v1/images/highlight-detection` accepts one JPEG, PNG, or WebP image and returns candidate yellow-highlight regions. The image is processed in memory and is not permanently retained.
 - `POST /api/v1/images/text-extraction` runs full-page Japanese OCR and spatially matches OCR boxes to detected highlights. It returns matched, uncertain, and unmatched regions without discarding failed matches.
 - `POST /api/v1/batches/text-extractions` processes multiple submitted page images independently. It preserves image order and stable source IDs, returns per-image extraction reports, and preserves successful images when another image fails validation or processing.
+- `POST /api/v1/dictionary-lookups` resolves a reviewed expression through local Japanese morphology and configured local JMdict data. It preserves the source expression while returning a dictionary form, reading, definitions, and explicit ambiguous/no-match states.
 
 Text extraction keeps PaddleOCR's fine-grained text units so a highlight can select part of a long vertical column. A match returns `candidate_text` only when the primary expression is sufficiently trustworthy. Possible furigana is returned separately as `reading_text`, rejected guesses remain in `alternatives`, and `review_reasons` explain why a region needs correction. An inferred reading is not considered user-confirmed.
 
@@ -26,6 +27,16 @@ python -m pip install -e ".[ocr,dev]"
 ```
 
 The first real OCR request may download Japanese recognition models into PaddleOCR's user cache. The models and uploaded page image are not stored in this repository. Keep `APP_OCR_DEVICE=cpu` unless a supported Paddle device is deliberately configured.
+
+## Local dictionary setup
+
+Dictionary lookup uses the installed Fugashi and UniDic-lite morphology resources plus a local JMdict XML file. The browser sends only the reviewed expression to Tango Tori's backend; it never downloads or parses JMdict.
+
+1. Download the UTF-8 JMdict XML file from the Electronic Dictionary Research and Development Group (EDRDG).
+2. Store it outside this repository, for example at `C:\Users\your-name\AppData\Local\TangoTori\JMdict_e.xml`.
+3. Set `APP_JMDICT_PATH` in `backend/.env` to that absolute path.
+
+JMdict is copyrighted data distributed subject to EDRDG's license conditions. Keep its license and required attribution with any deployment or redistributed dictionary copy. Tango Tori does not commit the dictionary data file to Git.
 
 ## Local detection overlay
 

@@ -12,11 +12,13 @@ import type {
 
 import { BatchCaptureView } from "./batch-capture-view";
 
-const { extractBatchImagesSequentially } = vi.hoisted(() => ({
+const { extractBatchImagesSequentially, lookupDictionaryExpression } = vi.hoisted(() => ({
   extractBatchImagesSequentially: vi.fn(),
+  lookupDictionaryExpression: vi.fn(),
 }));
 
 vi.mock("@/lib/batch-extraction-api", () => ({ extractBatchImagesSequentially }));
+vi.mock("@/lib/dictionary-api", () => ({ lookupDictionaryExpression }));
 
 const createObjectUrl = vi.fn<(file: Blob) => string>();
 const revokeObjectUrl = vi.fn<(url: string) => void>();
@@ -159,6 +161,7 @@ beforeEach(() => {
   revokeObjectUrl.mockReset();
   scrollIntoView.mockReset();
   extractBatchImagesSequentially.mockReset();
+  lookupDictionaryExpression.mockReset();
   createObjectUrl.mockImplementation((file) => `blob:${(file as File).name}`);
 
   Object.defineProperty(URL, "createObjectURL", {
@@ -411,5 +414,88 @@ describe("BatchCaptureView", () => {
     expect(screen.getByText("彼女は厭わずに進んだ。")).toBeVisible();
     expect(screen.getByText("Original context: 彼女は厭わずにも進んだ。")).toBeVisible();
     expect(screen.getByText("Context: manually edited")).toBeVisible();
+  });
+
+  it("shows a plain-form dictionary entry while preserving the reviewed source expression", async () => {
+    const user = userEvent.setup();
+    const inflectedBatchResult: BatchExtractionResponse = {
+      summary: {
+        image_count: 1,
+        completed_image_count: 1,
+        needs_review_image_count: 0,
+        failed_image_count: 0,
+        detected_region_count: 1,
+        extracted_word_count: 1,
+        uncertain_region_count: 0,
+        unmatched_region_count: 0,
+      },
+      images: [
+        {
+          image_id: "dictionary-image",
+          file_name: "dictionary-page.jpg",
+          order: 1,
+          status: "completed",
+          extraction: {
+            detected_region_count: 1,
+            matched_region_count: 1,
+            uncertain_region_count: 0,
+            unmatched_region_count: 0,
+            region_matches: [
+              {
+                status: "matched",
+                candidate_text: "始まらない",
+                reading_text: null,
+                confidence: 0.98,
+                used_fallback_ocr: false,
+                review_reasons: [],
+                sentence_context: {
+                  text: "会議はまだ始まらない。",
+                  status: "high-confidence",
+                  review_reasons: [],
+                },
+              },
+            ],
+            warnings: [],
+          },
+        },
+      ],
+    };
+    extractBatchImagesSequentially.mockResolvedValue(inflectedBatchResult);
+    lookupDictionaryExpression.mockResolvedValue({
+      source_expression: "始まらない",
+      status: "matched",
+      candidates: [
+        {
+          entry_id: "1000000",
+          source_expression: "始まらない",
+          headword: "始まる",
+          reading: "はじまる",
+          definitions: ["to begin", "to start"],
+          parts_of_speech: ["intransitive verb"],
+          match_kind: "lemma",
+        },
+      ],
+    });
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("dictionary-page.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    await user.click(
+      within(resultsSection).getByRole("button", {
+        name: "Look up dictionary entry for 始まらない",
+      }),
+    );
+
+    expect(await screen.findByText("Dictionary match")).toBeVisible();
+    expect(screen.getByText(/Dictionary form:/)).toHaveTextContent("始まる");
+    expect(screen.getByText("Reading: はじまる")).toBeVisible();
+    expect(screen.getByText("Definition: to begin; to start")).toBeVisible();
+    expect(screen.getByText("始まらない")).toBeVisible();
+    expect(lookupDictionaryExpression).toHaveBeenCalledWith("始まらない");
   });
 });

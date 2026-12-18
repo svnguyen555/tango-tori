@@ -5,8 +5,20 @@
 import { useMemo, useState } from "react";
 
 import type { BatchExtractionImageResult, BatchExtractionResponse, HighlightMatch } from "@/lib/batch-extraction-api";
+import {
+  lookupDictionaryExpression,
+  type DictionaryLookupCandidate,
+  type DictionaryLookupResponse,
+} from "@/lib/dictionary-api";
 
 type ReviewStatus = "unreviewed" | "reviewed" | "dismissed";
+
+type DictionaryLookupState = {
+  errorMessage: string | null;
+  isLoading: boolean;
+  response: DictionaryLookupResponse | null;
+  selectedCandidateIndex: number | null;
+};
 
 type EditableRegionMatch = HighlightMatch & {
   id: string;
@@ -23,6 +35,7 @@ type EditableRegionMatch = HighlightMatch & {
     | "not-found"
     | "manually-edited";
   sentenceContextReviewReasons: string[];
+  dictionaryLookup: DictionaryLookupState;
 };
 
 type EditableImageResult = {
@@ -79,6 +92,12 @@ function toEditableImageResult(imageResult: BatchExtractionImageResult): Editabl
       editedSentenceContext: regionMatch.sentence_context?.text ?? "",
       sentenceContextStatus: regionMatch.sentence_context?.status ?? "not-found",
       sentenceContextReviewReasons: regionMatch.sentence_context?.review_reasons ?? [],
+      dictionaryLookup: {
+        errorMessage: null,
+        isLoading: false,
+        response: null,
+        selectedCandidateIndex: null,
+      },
     })),
     warnings: imageResult.extraction.warnings,
   };
@@ -124,6 +143,24 @@ function sentenceContextStatusClass(status: EditableRegionMatch["sentenceContext
     return "bg-[var(--error-soft)] text-[var(--error)]";
   }
   return "bg-[var(--accent-soft)] text-[var(--accent-dark)]";
+}
+
+function dictionaryStatusLabel(status: DictionaryLookupResponse["status"]): string {
+  if (status === "matched") {
+    return "Dictionary match";
+  }
+  if (status === "needs-review") {
+    return "Choose a dictionary match";
+  }
+  return "No dictionary match found";
+}
+
+function selectedDictionaryCandidate(match: EditableRegionMatch): DictionaryLookupCandidate | null {
+  const { response, selectedCandidateIndex } = match.dictionaryLookup;
+  if (!response || selectedCandidateIndex === null) {
+    return null;
+  }
+  return response.candidates[selectedCandidateIndex] ?? null;
 }
 
 function countExtractedWords(imageResult: EditableImageResult): number {
@@ -189,6 +226,12 @@ function BatchResultsContent({ results }: BatchResultsProps) {
       ...match,
       editedText: match.editedText.trim(),
       reviewStatus: "reviewed",
+      dictionaryLookup: {
+        errorMessage: null,
+        isLoading: false,
+        response: null,
+        selectedCandidateIndex: null,
+      },
     }));
     setEditingRegionId(null);
   }
@@ -233,6 +276,12 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                   editedSentenceContext: "",
                   sentenceContextStatus: "not-found",
                   sentenceContextReviewReasons: [],
+                  dictionaryLookup: {
+                    errorMessage: null,
+                    isLoading: false,
+                    response: null,
+                    selectedCandidateIndex: null,
+                  },
                 },
               ],
             }
@@ -240,6 +289,47 @@ function BatchResultsContent({ results }: BatchResultsProps) {
       ),
     );
     setManualTextByImageId((currentValues) => ({ ...currentValues, [imageId]: "" }));
+  }
+
+  async function lookUpDictionary(imageId: string, matchId: string, expression: string) {
+    const reviewedExpression = expression.trim();
+    if (!reviewedExpression) {
+      return;
+    }
+
+    updateMatch(imageId, matchId, (match) => ({
+      ...match,
+      dictionaryLookup: {
+        errorMessage: null,
+        isLoading: true,
+        response: null,
+        selectedCandidateIndex: null,
+      },
+    }));
+
+    try {
+      const response = await lookupDictionaryExpression(reviewedExpression);
+      updateMatch(imageId, matchId, (match) => ({
+        ...match,
+        dictionaryLookup: {
+          errorMessage: null,
+          isLoading: false,
+          response,
+          selectedCandidateIndex: response.status === "matched" ? 0 : null,
+        },
+      }));
+    } catch (error) {
+      updateMatch(imageId, matchId, (match) => ({
+        ...match,
+        dictionaryLookup: {
+          errorMessage:
+            error instanceof Error ? error.message : "Tango Tori could not look up this word.",
+          isLoading: false,
+          response: null,
+          selectedCandidateIndex: null,
+        },
+      }));
+    }
   }
 
   return (
@@ -340,6 +430,7 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                         const isEditing = editingRegionId === match.id;
                         const isEditingContext = editingContextRegionId === match.id;
                         const isDismissed = match.reviewStatus === "dismissed";
+                        const dictionaryCandidate = selectedDictionaryCandidate(match);
                         return (
                           <li
                             className={
@@ -436,6 +527,85 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                          ))}
                                        </ul>
                                      ) : null}
+                                  {!isDismissed ? (
+                                    <div className="mt-3 border-t border-[var(--line)] pt-3">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                                          Dictionary
+                                        </p>
+                                        {match.dictionaryLookup.isLoading ? (
+                                          <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]">
+                                            Looking up
+                                          </span>
+                                        ) : match.dictionaryLookup.response ? (
+                                          <span
+                                            className={
+                                              match.dictionaryLookup.response.status === "matched"
+                                                ? "rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-xs font-bold text-[var(--sage-dark)]"
+                                                : "rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]"
+                                            }
+                                          >
+                                            {dictionaryStatusLabel(match.dictionaryLookup.response.status)}
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                      {dictionaryCandidate ? (
+                                        <div className="mt-2 text-sm leading-6 text-[var(--ink)]">
+                                          <p>
+                                            Dictionary form: <strong>{dictionaryCandidate.headword}</strong>
+                                            {dictionaryCandidate.match_kind === "lemma" ? " (plain form)" : ""}
+                                          </p>
+                                          {dictionaryCandidate.reading ? (
+                                            <p>Reading: {dictionaryCandidate.reading}</p>
+                                          ) : null}
+                                          <p>Definition: {dictionaryCandidate.definitions.join("; ")}</p>
+                                        </div>
+                                      ) : null}
+                                      {match.dictionaryLookup.response?.status === "needs-review" ? (
+                                        <fieldset className="mt-2 space-y-2">
+                                          <legend className="text-sm font-semibold text-[var(--ink)]">
+                                            Choose the matching dictionary entry
+                                          </legend>
+                                          {match.dictionaryLookup.response.candidates.map((candidate, index) => (
+                                            <label
+                                              className="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--line)] bg-white p-3 text-sm leading-6 text-[var(--ink)]"
+                                              key={`${candidate.entry_id}-${candidate.reading ?? "no-reading"}`}
+                                            >
+                                              <input
+                                                checked={match.dictionaryLookup.selectedCandidateIndex === index}
+                                                className="mt-1 size-4 accent-[var(--accent-dark)]"
+                                                name={`dictionary-${match.id}`}
+                                                onChange={() =>
+                                                  updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                                    ...currentMatch,
+                                                    dictionaryLookup: {
+                                                      ...currentMatch.dictionaryLookup,
+                                                      selectedCandidateIndex: index,
+                                                    },
+                                                  }))
+                                                }
+                                                type="radio"
+                                              />
+                                              <span>
+                                                <strong>{candidate.headword}</strong>
+                                                {candidate.reading ? ` (${candidate.reading})` : ""} — {candidate.definitions.join("; ")}
+                                              </span>
+                                            </label>
+                                          ))}
+                                        </fieldset>
+                                      ) : null}
+                                      {match.dictionaryLookup.response?.status === "not-found" ? (
+                                        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                                          No local dictionary entry was found for this reviewed expression or its plain form.
+                                        </p>
+                                      ) : null}
+                                      {match.dictionaryLookup.errorMessage ? (
+                                        <p className="mt-2 text-sm leading-6 text-[var(--error)]" role="alert">
+                                          {match.dictionaryLookup.errorMessage}
+                                        </p>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
                                    </div>
                                  ) : null}
                               </div>
@@ -516,6 +686,21 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                         Edit context
                                       </button>
                                     ) : null}
+                                    <button
+                                      aria-label={`Look up dictionary entry for ${match.editedText || "extracted word"}`}
+                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)] disabled:cursor-wait disabled:opacity-60"
+                                      disabled={match.dictionaryLookup.isLoading || !match.editedText.trim()}
+                                      onClick={() =>
+                                        void lookUpDictionary(
+                                          imageResult.imageId,
+                                          match.id,
+                                          match.editedText,
+                                        )
+                                      }
+                                      type="button"
+                                    >
+                                      {match.dictionaryLookup.isLoading ? "Looking up" : "Look up dictionary"}
+                                    </button>
                                     <button
                                       aria-label={`Edit ${match.editedText || "extracted word"}`}
                                       className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
