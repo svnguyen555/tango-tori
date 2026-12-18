@@ -65,8 +65,58 @@ def test_tiny_color_noise_is_removed_without_hiding_real_region() -> None:
     assert result.regions[0].bounding_box.x == pytest.approx(40, abs=2)
 
 
+def test_high_resolution_character_sized_artifacts_are_filtered() -> None:
+    image = np.full((1600, 1200, 3), 245, dtype=np.uint8)
+    cv2.rectangle(image, (250, 400), (749, 479), (0, 255, 255), -1)
+    for artifact_index in range(18):
+        x = 40 + (artifact_index % 6) * 170
+        y = 60 + (artifact_index // 6) * 120
+        cv2.rectangle(image, (x, y), (x + 10, y + 10), (0, 255, 255), -1)
+    was_encoded, encoded_image = cv2.imencode(".png", image)
+    assert was_encoded
+
+    result = detect_highlighted_regions(encoded_image.tobytes())
+
+    assert len(result.regions) == 1
+    assert result.regions[0].bounding_box.x == pytest.approx(250, abs=2)
+
+
+def test_nearby_highlight_fragments_are_merged() -> None:
+    image = np.full((400, 600, 3), 245, dtype=np.uint8)
+    cv2.rectangle(image, (100, 150), (219, 189), (0, 255, 255), -1)
+    cv2.rectangle(image, (230, 150), (349, 189), (0, 255, 255), -1)
+    was_encoded, encoded_image = cv2.imencode(".png", image)
+    assert was_encoded
+    config = HighlightDetectionConfig(merge_gap_ratio=0.03)
+
+    result = detect_highlighted_regions(encoded_image.tobytes(), config)
+
+    assert len(result.regions) == 1
+    assert result.regions[0].bounding_box.width == pytest.approx(250, abs=4)
+
+
+def test_fragmented_yellow_mask_returns_review_warning() -> None:
+    image = np.full((800, 800, 3), 245, dtype=np.uint8)
+    for artifact_index in range(24):
+        x = 40 + (artifact_index % 6) * 120
+        y = 50 + (artifact_index // 6) * 150
+        cv2.rectangle(image, (x, y), (x + 12, y + 12), (0, 255, 255), -1)
+    cv2.rectangle(image, (180, 690), (619, 739), (0, 255, 255), -1)
+    was_encoded, encoded_image = cv2.imencode(".png", image)
+    assert was_encoded
+
+    result = detect_highlighted_regions(encoded_image.tobytes())
+
+    assert len(result.regions) == 25
+    assert any("many small yellow fragments" in warning for warning in result.warnings)
+
+
 def test_uncertain_candidate_region_is_retained() -> None:
-    config = HighlightDetectionConfig(detected_confidence_threshold=1.0)
+    config = HighlightDetectionConfig(
+        likely_region_area_ratio=0.1,
+        likely_short_side_ratio=0.1,
+        detected_confidence_threshold=0.9,
+    )
 
     result = detect_highlighted_regions(create_encoded_page([(40, 60, 45, 12)]), config)
 

@@ -48,7 +48,10 @@ def _detection_config(settings: Settings) -> HighlightDetectionConfig:
         saturation_min=settings.highlight_saturation_min,
         value_min=settings.highlight_value_min,
         min_region_area_pixels=settings.highlight_min_region_area_pixels,
+        min_region_area_ratio=settings.highlight_min_region_area_ratio,
         morphology_kernel_size=settings.highlight_morphology_kernel_size,
+        merge_gap_ratio=settings.highlight_merge_gap_ratio,
+        detected_confidence_threshold=settings.highlight_detected_confidence_threshold,
     )
 
 
