@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 
 import {
   extractBatchImagesSequentially,
@@ -14,6 +15,10 @@ import type { ImageValidationError, SelectedBatchImage } from "./batch-capture.t
 import { BatchProgress } from "./batch-progress";
 import { BatchResults } from "./batch-results";
 import { BatchSummary } from "./batch-summary";
+import {
+  ExportVocabularyBatch,
+  type ExportVocabularyBatchItem,
+} from "./export-vocabulary-batch";
 import { SelectedImageCard } from "./selected-image-card";
 
 function moveImage(
@@ -47,6 +52,7 @@ export function BatchCaptureView() {
   const [extractionProgress, setExtractionProgress] = useState<BatchExtractionProgress | null>(null);
   const [extractionError, setExtractionError] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [exportVocabularyItems, setExportVocabularyItems] = useState<ExportVocabularyBatchItem[]>([]);
   const previewUrlsRef = useRef(new Set<string>());
   const batchResultsRef = useRef<HTMLDivElement>(null);
 
@@ -96,6 +102,7 @@ export function BatchCaptureView() {
     setBatchImages((currentImages) => [...currentImages, ...newBatchImages]);
     setValidationErrors(errors);
     setBatchResults(null);
+    setExportVocabularyItems([]);
     setExtractionProgress(null);
     setExtractionError(null);
   }
@@ -110,6 +117,7 @@ export function BatchCaptureView() {
       return currentImages.filter((batchImage) => batchImage.id !== imageId);
     });
     setBatchResults(null);
+    setExportVocabularyItems([]);
     setExtractionProgress(null);
     setExtractionError(null);
   }
@@ -123,6 +131,7 @@ export function BatchCaptureView() {
     setExtractionError(null);
     setBatchResults(null);
     setExtractionProgress(null);
+    setExportVocabularyItems([]);
     try {
       setBatchResults(await extractBatchImagesSequentially(batchImages, setExtractionProgress));
     } catch (error) {
@@ -163,9 +172,12 @@ export function BatchCaptureView() {
               Tango Tori
             </span>
           </a>
-          <span className="rounded-full border border-[var(--line)] bg-white/70 px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
-            New batch
-          </span>
+          <Link
+            className="inline-flex min-h-11 items-center rounded-xl border border-[var(--line-strong)] bg-white/70 px-4 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+            href="/vocabulary"
+          >
+            Vocabulary library
+          </Link>
         </header>
 
         <section id="top" className="py-10 sm:py-14" aria-labelledby="batch-heading">
@@ -192,8 +204,8 @@ export function BatchCaptureView() {
           <div className="min-w-0 space-y-6">
             <BatchImagePicker
               hasImages={hasImages}
-                isBatchFull={isBatchFull}
-                isLocked={isExtracting}
+              isBatchFull={isBatchFull}
+              isLocked={isExtracting}
               onSelectFiles={handleSelectFiles}
             />
 
@@ -318,8 +330,28 @@ export function BatchCaptureView() {
 
         {batchResults ? (
           <div ref={batchResultsRef} tabIndex={-1}>
-            <BatchResults results={batchResults} />
+            <BatchResults
+              onVocabularyAccepted={(item) =>
+                setExportVocabularyItems((currentItems) =>
+                  currentItems.some((currentItem) => currentItem.id === item.id)
+                    ? currentItems
+                    : [...currentItems, item],
+                )
+              }
+              results={batchResults}
+            />
           </div>
+        ) : null}
+
+        {batchResults ? (
+          <ExportVocabularyBatch
+            items={exportVocabularyItems}
+            onRemove={(vocabularyId) =>
+              setExportVocabularyItems((currentItems) =>
+                currentItems.filter((item) => item.id !== vocabularyId),
+              )
+            }
+          />
         ) : null}
       </div>
     </main>

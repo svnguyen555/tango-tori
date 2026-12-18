@@ -129,8 +129,9 @@ pytest
 5. Extraction review and correction interface
 6. Original sentence-context extraction and correction
 7. Dictionary enrichment, duplicate handling, and local history
-8. Anki package generation and download
-9. Testing, privacy cleanup, mobile-browser validation, and deployment
+8. Local-first browser persistence
+9. Anki package generation and download
+10. Testing, privacy cleanup, mobile-browser validation, and deployment
 
 ## Privacy and data handling
 

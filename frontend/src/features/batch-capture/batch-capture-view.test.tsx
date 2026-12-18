@@ -5,6 +5,13 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MAX_IMAGE_SIZE_BYTES } from "@/lib/image-validation";
+import {
+  clearVocabularyLibrary,
+  listSources,
+  listVocabulary,
+  saveSource,
+  saveVocabulary,
+} from "@/lib/vocabulary-repository";
 import type {
   BatchExtractionProgress,
   BatchExtractionResponse,
@@ -176,6 +183,8 @@ beforeEach(() => {
     configurable: true,
     value: scrollIntoView,
   });
+
+  return clearVocabularyLibrary();
 });
 
 describe("BatchCaptureView", () => {
@@ -321,7 +330,9 @@ describe("BatchCaptureView", () => {
     expect(screen.getByText("Extraction in progress")).toBeVisible();
     finishExtraction?.(successfulBatchResult);
     expect(await screen.findByRole("heading", { name: "Batch extraction report" })).toBeVisible();
-    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
+    await waitFor(() =>
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" }),
+    );
     expect(screen.getByText("経験")).toBeVisible();
     expect(screen.getByText("This page could not be processed. You can retry it later.")).toBeVisible();
   });
@@ -497,5 +508,121 @@ describe("BatchCaptureView", () => {
     expect(screen.getByText("Definition: to begin; to start")).toBeVisible();
     expect(screen.getByText("始まらない")).toBeVisible();
     expect(lookupDictionaryExpression).toHaveBeenCalledWith("始まらない");
+  });
+
+  it("adds a newly accepted word with its per-card source to the current export batch", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    lookupDictionaryExpression.mockResolvedValue({
+      source_expression: "経験",
+      status: "matched",
+      candidates: [
+        {
+          entry_id: "1000001",
+          source_expression: "経験",
+          headword: "経験",
+          reading: "けいけん",
+          definitions: ["experience"],
+          parts_of_speech: ["noun"],
+          match_kind: "exact",
+        },
+      ],
+    });
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Look up dictionary entry for 経験" }));
+    await screen.findByText("Dictionary match");
+    await user.click(within(resultsSection).getByRole("button", { name: "Set source for 経験" }));
+    const sourceInput = screen.getByRole("textbox", { name: /reading source/i });
+    expect(sourceInput).toHaveAttribute("placeholder", "Enter a book or source title here");
+    await user.type(sourceInput, "進撃の巨人");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+    await waitFor(() =>
+      expect(listSources()).resolves.toEqual([expect.objectContaining({ name: "進撃の巨人" })]),
+    );
+    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
+
+    expect(await screen.findByText("経験 was added to this export batch.")).toBeVisible();
+    const exportHeading = screen.getByRole("heading", { name: "Export vocabulary batch" });
+    const exportSection = exportHeading.closest("section");
+    if (!exportSection) {
+      throw new Error("Export vocabulary batch section was not found.");
+    }
+
+    expect(await within(exportSection).findByText("けいけん")).toBeVisible();
+    expect(within(exportSection).getByText("experience")).toBeVisible();
+    expect(within(exportSection).getByText(/Source: 進撃の巨人/)).toBeVisible();
+    expect((await listVocabulary())[0]).toEqual(
+      expect.objectContaining({ expression: "経験", sources: [expect.objectContaining({ name: "進撃の巨人" })] }),
+    );
+  });
+
+  it("links a known word to a new source without adding it to the current export batch", async () => {
+    const user = userEvent.setup();
+    await saveVocabulary({
+      expression: "経験",
+      sentence: "最初の文。",
+      reading: "けいけん",
+      definition: "experience",
+      sourceName: "以前の本",
+    });
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Set source for 経験" }));
+    await user.type(screen.getByRole("textbox", { name: /reading source/i }), "新しい本");
+    await user.click(screen.getByRole("button", { name: "Save source" }));
+    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
+
+    expect(await screen.findByText(/経験 is already in your vocabulary library/i)).toBeVisible();
+    expect(screen.getByText("0 words ready")).toBeVisible();
+    expect((await listVocabulary())[0]).toEqual(
+      expect.objectContaining({
+        sentence: "最初の文。",
+        sources: [
+          expect.objectContaining({ name: "以前の本" }),
+          expect.objectContaining({ name: "新しい本" }),
+        ],
+      }),
+    );
+  });
+
+  it("shows matching saved sources in a styled picker and lets the user choose one", async () => {
+    const user = userEvent.setup();
+    await saveSource("進撃の巨人");
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Set source for 経験" }));
+    const savedSourceButton = await screen.findByRole("button", {
+      name: "Use saved source 進撃の巨人",
+    });
+    await user.click(savedSourceButton);
+
+    expect(screen.getByRole("textbox", { name: /reading source/i })).toHaveValue("進撃の巨人");
   });
 });

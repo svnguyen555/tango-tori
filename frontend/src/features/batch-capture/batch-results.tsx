@@ -2,14 +2,26 @@
 
 /** Shows editable extraction results inside each source page's existing report card. */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import type { BatchExtractionImageResult, BatchExtractionResponse, HighlightMatch } from "@/lib/batch-extraction-api";
+import type {
+  BatchExtractionImageResult,
+  BatchExtractionResponse,
+  HighlightMatch,
+} from "@/lib/batch-extraction-api";
 import {
   lookupDictionaryExpression,
   type DictionaryLookupCandidate,
   type DictionaryLookupResponse,
 } from "@/lib/dictionary-api";
+import {
+  listSources,
+  saveSource,
+  saveVocabulary,
+  type VocabularySource,
+} from "@/lib/vocabulary-repository";
+
+import type { ExportVocabularyBatchItem } from "./export-vocabulary-batch";
 
 type ReviewStatus = "unreviewed" | "reviewed" | "dismissed";
 
@@ -36,6 +48,7 @@ type EditableRegionMatch = HighlightMatch & {
     | "manually-edited";
   sentenceContextReviewReasons: string[];
   dictionaryLookup: DictionaryLookupState;
+  sourceName: string;
 };
 
 type EditableImageResult = {
@@ -51,6 +64,7 @@ type EditableImageResult = {
 
 type BatchResultsProps = {
   results: BatchExtractionResponse;
+  onVocabularyAccepted: (item: ExportVocabularyBatchItem) => void;
 };
 
 function createRegionId(imageId: string, regionIndex: number): string {
@@ -61,7 +75,9 @@ function createManualRegionId(imageId: string): string {
   return `${imageId}-manual-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`;
 }
 
-function toEditableImageResult(imageResult: BatchExtractionImageResult): EditableImageResult {
+function toEditableImageResult(
+  imageResult: BatchExtractionImageResult,
+): EditableImageResult {
   if (imageResult.status === "failed") {
     return {
       imageId: imageResult.image_id,
@@ -81,24 +97,29 @@ function toEditableImageResult(imageResult: BatchExtractionImageResult): Editabl
     order: imageResult.order,
     status: imageResult.status,
     detectedRegionCount: imageResult.extraction.detected_region_count,
-    matches: imageResult.extraction.region_matches.map((regionMatch, regionIndex) => ({
-      ...regionMatch,
-      id: createRegionId(imageResult.image_id, regionIndex),
-      originalOcrText: regionMatch.candidate_text,
-      editedText: regionMatch.candidate_text ?? "",
-      reviewStatus: "unreviewed",
-      source: "extracted",
-      originalSentenceContext: regionMatch.sentence_context?.text ?? null,
-      editedSentenceContext: regionMatch.sentence_context?.text ?? "",
-      sentenceContextStatus: regionMatch.sentence_context?.status ?? "not-found",
-      sentenceContextReviewReasons: regionMatch.sentence_context?.review_reasons ?? [],
-      dictionaryLookup: {
-        errorMessage: null,
-        isLoading: false,
-        response: null,
-        selectedCandidateIndex: null,
-      },
-    })),
+    matches: imageResult.extraction.region_matches.map(
+      (regionMatch, regionIndex) => ({
+        ...regionMatch,
+        id: createRegionId(imageResult.image_id, regionIndex),
+        originalOcrText: regionMatch.candidate_text,
+        editedText: regionMatch.candidate_text ?? "",
+        reviewStatus: "unreviewed",
+        source: "extracted",
+        originalSentenceContext: regionMatch.sentence_context?.text ?? null,
+        editedSentenceContext: regionMatch.sentence_context?.text ?? "",
+        sentenceContextStatus:
+          regionMatch.sentence_context?.status ?? "not-found",
+        sentenceContextReviewReasons:
+          regionMatch.sentence_context?.review_reasons ?? [],
+        dictionaryLookup: {
+          errorMessage: null,
+          isLoading: false,
+          response: null,
+          selectedCandidateIndex: null,
+        },
+        sourceName: "",
+      }),
+    ),
     warnings: imageResult.extraction.warnings,
   };
 }
@@ -124,7 +145,9 @@ function reviewReasonLabel(reviewReason: string): string {
   return labels[reviewReason] ?? "This result needs review.";
 }
 
-function sentenceContextStatusLabel(status: EditableRegionMatch["sentenceContextStatus"]): string {
+function sentenceContextStatusLabel(
+  status: EditableRegionMatch["sentenceContextStatus"],
+): string {
   const labels: Record<EditableRegionMatch["sentenceContextStatus"], string> = {
     "high-confidence": "Context: high confidence",
     "needs-review": "Context: needs review",
@@ -135,7 +158,9 @@ function sentenceContextStatusLabel(status: EditableRegionMatch["sentenceContext
   return labels[status];
 }
 
-function sentenceContextStatusClass(status: EditableRegionMatch["sentenceContextStatus"]): string {
+function sentenceContextStatusClass(
+  status: EditableRegionMatch["sentenceContextStatus"],
+): string {
   if (status === "high-confidence") {
     return "bg-[var(--sage-soft)] text-[var(--sage-dark)]";
   }
@@ -145,7 +170,9 @@ function sentenceContextStatusClass(status: EditableRegionMatch["sentenceContext
   return "bg-[var(--accent-soft)] text-[var(--accent-dark)]";
 }
 
-function dictionaryStatusLabel(status: DictionaryLookupResponse["status"]): string {
+function dictionaryStatusLabel(
+  status: DictionaryLookupResponse["status"],
+): string {
   if (status === "matched") {
     return "Dictionary match";
   }
@@ -155,7 +182,9 @@ function dictionaryStatusLabel(status: DictionaryLookupResponse["status"]): stri
   return "No dictionary match found";
 }
 
-function selectedDictionaryCandidate(match: EditableRegionMatch): DictionaryLookupCandidate | null {
+function selectedDictionaryCandidate(
+  match: EditableRegionMatch,
+): DictionaryLookupCandidate | null {
   const { response, selectedCandidateIndex } = match.dictionaryLookup;
   if (!response || selectedCandidateIndex === null) {
     return null;
@@ -165,7 +194,8 @@ function selectedDictionaryCandidate(match: EditableRegionMatch): DictionaryLook
 
 function countExtractedWords(imageResult: EditableImageResult): number {
   return imageResult.matches.filter(
-    (match) => match.reviewStatus !== "dismissed" && match.editedText.trim().length > 0,
+    (match) =>
+      match.reviewStatus !== "dismissed" && match.editedText.trim().length > 0,
   ).length;
 }
 
@@ -177,18 +207,48 @@ function countReviewItems(imageResult: EditableImageResult): number {
   ).length;
 }
 
-function createReviewState(results: BatchExtractionResponse): EditableImageResult[] {
+function createReviewState(
+  results: BatchExtractionResponse,
+): EditableImageResult[] {
   return results.images.map(toEditableImageResult);
 }
 
-function BatchResultsContent({ results }: BatchResultsProps) {
-  const [images, setImages] = useState<EditableImageResult[]>(() => createReviewState(results));
+function BatchResultsContent({
+  onVocabularyAccepted,
+  results,
+}: BatchResultsProps) {
+  const [images, setImages] = useState<EditableImageResult[]>(() =>
+    createReviewState(results),
+  );
   const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
-  const [editingContextRegionId, setEditingContextRegionId] = useState<string | null>(null);
-  const [manualTextByImageId, setManualTextByImageId] = useState<Record<string, string>>({});
+  const [editingContextRegionId, setEditingContextRegionId] = useState<
+    string | null
+  >(null);
+  const [manualTextByImageId, setManualTextByImageId] = useState<
+    Record<string, string>
+  >({});
+  const [sources, setSources] = useState<VocabularySource[]>([]);
+  const [editingSourceRegionId, setEditingSourceRegionId] = useState<string | null>(null);
+  const [savingSourceRegionId, setSavingSourceRegionId] = useState<string | null>(null);
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void listSources()
+      .then(setSources)
+      .catch((error: unknown) => {
+        setStorageError(
+          error instanceof Error
+            ? error.message
+            : "Tango Tori could not access local vocabulary storage.",
+        );
+      });
+  }, []);
 
   const summary = useMemo(() => {
-    const successfulImages = images.filter((image) => image.status !== "failed");
+    const successfulImages = images.filter(
+      (image) => image.status !== "failed",
+    );
     return {
       imageCount: images.length,
       detectedRegionCount: successfulImages.reduce(
@@ -199,7 +259,9 @@ function BatchResultsContent({ results }: BatchResultsProps) {
         (count, image) => count + countExtractedWords(image),
         0,
       ),
-      needsReviewImageCount: successfulImages.filter((image) => countReviewItems(image) > 0).length,
+      needsReviewImageCount: successfulImages.filter(
+        (image) => countReviewItems(image) > 0,
+      ).length,
       failedImageCount: images.length - successfulImages.length,
     };
   }, [images]);
@@ -214,7 +276,9 @@ function BatchResultsContent({ results }: BatchResultsProps) {
         image.imageId === imageId
           ? {
               ...image,
-              matches: image.matches.map((match) => (match.id === matchId ? update(match) : match)),
+              matches: image.matches.map((match) =>
+                match.id === matchId ? update(match) : match,
+              ),
             }
           : image,
       ),
@@ -232,6 +296,7 @@ function BatchResultsContent({ results }: BatchResultsProps) {
         response: null,
         selectedCandidateIndex: null,
       },
+                  sourceName: "",
     }));
     setEditingRegionId(null);
   }
@@ -282,16 +347,24 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                     response: null,
                     selectedCandidateIndex: null,
                   },
+                  sourceName: "",
                 },
               ],
             }
           : image,
       ),
     );
-    setManualTextByImageId((currentValues) => ({ ...currentValues, [imageId]: "" }));
+    setManualTextByImageId((currentValues) => ({
+      ...currentValues,
+      [imageId]: "",
+    }));
   }
 
-  async function lookUpDictionary(imageId: string, matchId: string, expression: string) {
+  async function lookUpDictionary(
+    imageId: string,
+    matchId: string,
+    expression: string,
+  ) {
     const reviewedExpression = expression.trim();
     if (!reviewedExpression) {
       return;
@@ -323,7 +396,9 @@ function BatchResultsContent({ results }: BatchResultsProps) {
         ...match,
         dictionaryLookup: {
           errorMessage:
-            error instanceof Error ? error.message : "Tango Tori could not look up this word.",
+            error instanceof Error
+              ? error.message
+              : "Tango Tori could not look up this word.",
           isLoading: false,
           response: null,
           selectedCandidateIndex: null,
@@ -332,11 +407,97 @@ function BatchResultsContent({ results }: BatchResultsProps) {
     }
   }
 
+  async function saveAcceptedVocabulary(imageId: string, matchId: string) {
+    const image = images.find(
+      (currentImage) => currentImage.imageId === imageId,
+    );
+    const match = image?.matches.find(
+      (currentMatch) => currentMatch.id === matchId,
+    );
+    if (!match) {
+      return;
+    }
+
+    const dictionaryCandidate = selectedDictionaryCandidate(match);
+    setSaveMessage(null);
+    setStorageError(null);
+    try {
+      const { vocabulary, wasCreated } = await saveVocabulary({
+        expression: match.editedText,
+        sentence: match.editedSentenceContext,
+        reading: dictionaryCandidate?.reading ?? match.reading_text,
+        definition: dictionaryCandidate?.definitions.join("; ") ?? null,
+        sourceName: match.sourceName,
+      });
+      const updatedSources = await listSources();
+      setSources(updatedSources);
+      const sourceName = match.sourceName.trim() || null;
+      setSaveMessage(
+        wasCreated
+          ? `${match.editedText.trim()} was added to this export batch.`
+          : `${match.editedText.trim()} is already in your vocabulary library and will not be exported again.`,
+      );
+      updateMatch(imageId, matchId, (currentMatch) => ({
+        ...currentMatch,
+        reviewStatus: "reviewed",
+      }));
+      if (wasCreated) {
+        onVocabularyAccepted({
+          id: vocabulary.id,
+          expression: vocabulary.expression,
+          sentence: vocabulary.sentence,
+          reading: vocabulary.reading,
+          definition: vocabulary.definition,
+          sourceName,
+        });
+      }
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? error.message
+          : "Tango Tori could not save this word locally.",
+      );
+    }
+  }
+
+  async function saveSourceForMatch(imageId: string, matchId: string) {
+    const image = images.find((currentImage) => currentImage.imageId === imageId);
+    const match = image?.matches.find((currentMatch) => currentMatch.id === matchId);
+    if (!match) {
+      return;
+    }
+
+    setSaveMessage(null);
+    setStorageError(null);
+    setSavingSourceRegionId(matchId);
+    try {
+      const source = await saveSource(match.sourceName);
+      const updatedSources = await listSources();
+      setSources(updatedSources);
+      updateMatch(imageId, matchId, (currentMatch) => ({
+        ...currentMatch,
+        sourceName: source.name,
+      }));
+      setEditingSourceRegionId(null);
+      setSaveMessage(`${source.name} was saved as a reusable source.`);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? error.message
+          : "Tango Tori could not save this source locally.",
+      );
+    } finally {
+      setSavingSourceRegionId(null);
+    }
+  }
+
   return (
     <section aria-labelledby="batch-results-heading" className="mt-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold text-[var(--accent-dark)]">Step 2 · Review results</p>
+          <p className="text-sm font-semibold text-[var(--accent-dark)]">
+            Step 2 · Review results
+          </p>
           <h2
             id="batch-results-heading"
             className="mt-1 text-3xl font-bold tracking-[-0.04em] text-[var(--ink)]"
@@ -345,26 +506,54 @@ function BatchResultsContent({ results }: BatchResultsProps) {
           </h2>
         </div>
         <p className="text-sm font-semibold text-[var(--muted)]">
-          {summary.extractedWordCount} extracted {summary.extractedWordCount === 1 ? "word" : "words"}
+          {summary.extractedWordCount} extracted{" "}
+          {summary.extractedWordCount === 1 ? "word" : "words"}
         </p>
       </div>
 
+      {saveMessage ? (
+        <p className="mt-5 rounded-xl bg-[var(--sage-soft)] p-3 text-sm leading-6 text-[var(--sage-dark)]" role="status">
+          {saveMessage}
+        </p>
+      ) : null}
+      {storageError ? (
+        <p className="mt-5 rounded-xl bg-[var(--error-soft)] p-3 text-sm leading-6 text-[var(--error)]" role="alert">
+          {storageError}
+        </p>
+      ) : null}
+
       <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
-          <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">Pages</dt>
-          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{summary.imageCount}</dd>
+          <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">
+            Pages
+          </dt>
+          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">
+            {summary.imageCount}
+          </dd>
         </div>
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
-          <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">Highlights</dt>
-          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{summary.detectedRegionCount}</dd>
+          <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">
+            Highlights
+          </dt>
+          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">
+            {summary.detectedRegionCount}
+          </dd>
         </div>
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
-          <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">Review</dt>
-          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{summary.needsReviewImageCount}</dd>
+          <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">
+            Review
+          </dt>
+          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">
+            {summary.needsReviewImageCount}
+          </dd>
         </div>
         <div className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4">
-          <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">Failed</dt>
-          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">{summary.failedImageCount}</dd>
+          <dt className="text-xs font-bold uppercase tracking-[0.11em] text-[var(--muted)]">
+            Failed
+          </dt>
+          <dd className="mt-1 text-2xl font-bold text-[var(--ink)]">
+            {summary.failedImageCount}
+          </dd>
         </div>
       </dl>
 
@@ -380,8 +569,13 @@ function BatchResultsContent({ results }: BatchResultsProps) {
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[var(--muted)]">Page {imageResult.order}</p>
-                  <h3 className="truncate text-lg font-bold text-[var(--ink)]" title={imageResult.fileName}>
+                  <p className="text-sm font-semibold text-[var(--muted)]">
+                    Page {imageResult.order}
+                  </p>
+                  <h3
+                    className="truncate text-lg font-bold text-[var(--ink)]"
+                    title={imageResult.fileName}
+                  >
                     {imageResult.fileName}
                   </h3>
                 </div>
@@ -394,7 +588,11 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                         : "rounded-full bg-[var(--sage-soft)] px-3 py-1.5 text-sm font-bold text-[var(--sage-dark)]"
                   }
                 >
-                  {isFailure ? statusLabel(imageResult.status) : reviewItemCount > 0 ? "Needs review" : "Reviewed"}
+                  {isFailure
+                    ? statusLabel(imageResult.status)
+                    : reviewItemCount > 0
+                      ? "Needs review"
+                      : "Reviewed"}
                 </span>
               </div>
 
@@ -407,30 +605,51 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                   <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                     <div>
                       <dt className="text-[var(--muted)]">Detected regions</dt>
-                      <dd className="mt-1 font-bold text-[var(--ink)]">{imageResult.detectedRegionCount}</dd>
+                      <dd className="mt-1 font-bold text-[var(--ink)]">
+                        {imageResult.detectedRegionCount}
+                      </dd>
                     </div>
                     <div>
                       <dt className="text-[var(--muted)]">Extracted words</dt>
-                      <dd className="mt-1 font-bold text-[var(--ink)]">{extractedWordCount}</dd>
+                      <dd className="mt-1 font-bold text-[var(--ink)]">
+                        {extractedWordCount}
+                      </dd>
                     </div>
                     <div>
                       <dt className="text-[var(--muted)]">Needs review</dt>
-                      <dd className="mt-1 font-bold text-[var(--ink)]">{reviewItemCount}</dd>
+                      <dd className="mt-1 font-bold text-[var(--ink)]">
+                        {reviewItemCount}
+                      </dd>
                     </div>
                     <div>
                       <dt className="text-[var(--muted)]">Original status</dt>
-                      <dd className="mt-1 font-bold text-[var(--ink)]">{statusLabel(imageResult.status)}</dd>
+                      <dd className="mt-1 font-bold text-[var(--ink)]">
+                        {statusLabel(imageResult.status)}
+                      </dd>
                     </div>
                   </dl>
 
                   <div className="mt-5 border-t border-[var(--line)] pt-4">
-                    <h4 className="font-bold text-[var(--ink)]">Words from this page</h4>
+                    <h4 className="font-bold text-[var(--ink)]">
+                      Words from this page
+                    </h4>
                     <ul className="mt-3 space-y-3">
                       {imageResult.matches.map((match) => {
                         const isEditing = editingRegionId === match.id;
-                        const isEditingContext = editingContextRegionId === match.id;
+                        const isEditingContext =
+                          editingContextRegionId === match.id;
+                        const isEditingSource = editingSourceRegionId === match.id;
+                        const isSavingSource = savingSourceRegionId === match.id;
+                        const normalizedSourceQuery = match.sourceName
+                          .normalize("NFKC")
+                          .trim()
+                          .toLocaleLowerCase("ja-JP");
+                        const matchingSources = sources.filter((source) =>
+                          source.normalizedName.includes(normalizedSourceQuery),
+                        );
                         const isDismissed = match.reviewStatus === "dismissed";
-                        const dictionaryCandidate = selectedDictionaryCandidate(match);
+                        const dictionaryCandidate =
+                          selectedDictionaryCandidate(match);
                         return (
                           <li
                             className={
@@ -443,171 +662,253 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                             <div className="flex flex-wrap items-start justify-between gap-3">
                               <div className="min-w-0 flex-1">
                                 <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
-                                  {match.source === "manual" ? "Manually added" : "Highlighted region"}
+                                  {match.source === "manual"
+                                    ? "Manually added"
+                                    : "Highlighted region"}
                                 </p>
                                 {isEditing ? (
                                   <label className="mt-2 block">
-                                    <span className="sr-only">Correct extracted word</span>
+                                    <span className="sr-only">
+                                      Correct extracted word
+                                    </span>
                                     <input
                                       autoFocus
                                       className="min-h-11 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 text-base font-semibold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                                       onChange={(event) =>
-                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
-                                          ...currentMatch,
-                                          editedText: event.target.value,
-                                        }))
+                                        updateMatch(
+                                          imageResult.imageId,
+                                          match.id,
+                                          (currentMatch) => ({
+                                            ...currentMatch,
+                                            editedText: event.target.value,
+                                          }),
+                                        )
                                       }
                                       value={match.editedText}
                                     />
                                   </label>
                                 ) : (
                                   <p className="mt-1 break-words text-lg font-bold text-[var(--ink)]">
-                                    {isDismissed ? "Dismissed region" : match.editedText || "No word entered"}
+                                    {isDismissed
+                                      ? "Dismissed region"
+                                      : match.editedText || "No word entered"}
                                   </p>
                                 )}
-                                {match.originalOcrText && match.originalOcrText !== match.editedText ? (
+                                {match.originalOcrText &&
+                                match.originalOcrText !== match.editedText ? (
                                   <p className="mt-1 text-sm text-[var(--muted)]">
                                     Original OCR: {match.originalOcrText}
                                   </p>
+                                ) : null}
+                                {match.sourceName.trim() ? (
+                                  <p className="mt-2 text-sm text-[var(--muted)]">Source: {match.sourceName.trim()}</p>
                                 ) : null}
                                 {match.reading_text ? (
                                   <p className="mt-1 text-sm text-[var(--muted)]">
                                     Possible reading: {match.reading_text}
                                   </p>
                                 ) : null}
-                                {match.review_reasons.length > 0 && !isDismissed ? (
+                                {match.review_reasons.length > 0 &&
+                                !isDismissed ? (
                                   <ul className="mt-2 space-y-1 text-sm leading-6 text-[var(--accent-dark)]">
                                     {match.review_reasons.map((reason) => (
-                                      <li key={reason}>{reviewReasonLabel(reason)}</li>
+                                      <li key={reason}>
+                                        {reviewReasonLabel(reason)}
+                                      </li>
                                     ))}
                                   </ul>
                                 ) : null}
-                                 {match.source === "extracted" && !isDismissed ? (
-                                   <div className="mt-3 border-t border-[var(--line)] pt-3">
-                                     <div className="flex flex-wrap items-center justify-between gap-2">
-                                       <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
-                                         Sentence context
-                                       </p>
-                                       <span
-                                         className={`rounded-full px-2.5 py-1 text-xs font-bold ${sentenceContextStatusClass(match.sentenceContextStatus)}`}
-                                       >
-                                         {sentenceContextStatusLabel(match.sentenceContextStatus)}
-                                       </span>
-                                     </div>
-                                     {isEditingContext ? (
-                                       <label className="mt-2 block">
-                                         <span className="sr-only">Correct sentence context</span>
-                                         <textarea
-                                           autoFocus
-                                           className="min-h-24 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 py-2 text-base leading-6 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                           onChange={(event) =>
-                                             updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
-                                               ...currentMatch,
-                                               editedSentenceContext: event.target.value,
-                                             }))
-                                           }
-                                           value={match.editedSentenceContext}
-                                         />
-                                       </label>
-                                     ) : (
-                                       <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[var(--ink)]">
-                                         {match.editedSentenceContext || "No sentence context was found."}
-                                       </p>
-                                     )}
-                                     {match.originalSentenceContext &&
-                                     match.originalSentenceContext !== match.editedSentenceContext ? (
-                                       <p className="mt-2 text-sm text-[var(--muted)]">
-                                         Original context: {match.originalSentenceContext}
-                                       </p>
-                                     ) : null}
-                                     {match.sentenceContextReviewReasons.length > 0 ? (
-                                       <ul className="mt-2 space-y-1 text-sm leading-6 text-[var(--accent-dark)]">
-                                         {match.sentenceContextReviewReasons.map((reason) => (
-                                           <li key={reason}>{reason}</li>
-                                         ))}
-                                       </ul>
-                                     ) : null}
-                                  {!isDismissed ? (
-                                    <div className="mt-3 border-t border-[var(--line)] pt-3">
-                                      <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
-                                          Dictionary
-                                        </p>
-                                        {match.dictionaryLookup.isLoading ? (
-                                          <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]">
-                                            Looking up
-                                          </span>
-                                        ) : match.dictionaryLookup.response ? (
-                                          <span
-                                            className={
-                                              match.dictionaryLookup.response.status === "matched"
-                                                ? "rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-xs font-bold text-[var(--sage-dark)]"
-                                                : "rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]"
-                                            }
+                                {match.source === "extracted" &&
+                                !isDismissed ? (
+                                  <div className="mt-3 border-t border-[var(--line)] pt-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                                        Sentence context
+                                      </p>
+                                      <span
+                                        className={`rounded-full px-2.5 py-1 text-xs font-bold ${sentenceContextStatusClass(match.sentenceContextStatus)}`}
+                                      >
+                                        {sentenceContextStatusLabel(
+                                          match.sentenceContextStatus,
+                                        )}
+                                      </span>
+                                    </div>
+                                    {isEditingContext ? (
+                                      <label className="mt-2 block">
+                                        <span className="sr-only">
+                                          Correct sentence context
+                                        </span>
+                                        <textarea
+                                          autoFocus
+                                          className="min-h-24 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 py-2 text-base leading-6 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                          onChange={(event) =>
+                                            updateMatch(
+                                              imageResult.imageId,
+                                              match.id,
+                                              (currentMatch) => ({
+                                                ...currentMatch,
+                                                editedSentenceContext:
+                                                  event.target.value,
+                                              }),
+                                            )
+                                          }
+                                          value={match.editedSentenceContext}
+                                        />
+                                      </label>
+                                    ) : (
+                                      <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-[var(--ink)]">
+                                        {match.editedSentenceContext ||
+                                          "No sentence context was found."}
+                                      </p>
+                                    )}
+                                    {match.originalSentenceContext &&
+                                    match.originalSentenceContext !==
+                                      match.editedSentenceContext ? (
+                                      <p className="mt-2 text-sm text-[var(--muted)]">
+                                        Original context:{" "}
+                                        {match.originalSentenceContext}
+                                      </p>
+                                    ) : null}
+                                    {match.sentenceContextReviewReasons.length >
+                                    0 ? (
+                                      <ul className="mt-2 space-y-1 text-sm leading-6 text-[var(--accent-dark)]">
+                                        {match.sentenceContextReviewReasons.map(
+                                          (reason) => (
+                                            <li key={reason}>{reason}</li>
+                                          ),
+                                        )}
+                                      </ul>
+                                    ) : null}
+                                    {!isDismissed ? (
+                                      <div className="mt-3 border-t border-[var(--line)] pt-3">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                                            Dictionary
+                                          </p>
+                                          {match.dictionaryLookup.isLoading ? (
+                                            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]">
+                                              Looking up
+                                            </span>
+                                          ) : match.dictionaryLookup
+                                              .response ? (
+                                            <span
+                                              className={
+                                                match.dictionaryLookup.response
+                                                  .status === "matched"
+                                                  ? "rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-xs font-bold text-[var(--sage-dark)]"
+                                                  : "rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]"
+                                              }
+                                            >
+                                              {dictionaryStatusLabel(
+                                                match.dictionaryLookup.response
+                                                  .status,
+                                              )}
+                                            </span>
+                                          ) : null}
+                                        </div>
+                                        {dictionaryCandidate ? (
+                                          <div className="mt-2 text-sm leading-6 text-[var(--ink)]">
+                                            <p>
+                                              Dictionary form:{" "}
+                                              <strong>
+                                                {dictionaryCandidate.headword}
+                                              </strong>
+                                              {dictionaryCandidate.match_kind ===
+                                              "lemma"
+                                                ? " (plain form)"
+                                                : ""}
+                                            </p>
+                                            {dictionaryCandidate.reading ? (
+                                              <p>
+                                                Reading:{" "}
+                                                {dictionaryCandidate.reading}
+                                              </p>
+                                            ) : null}
+                                            <p>
+                                              Definition:{" "}
+                                              {dictionaryCandidate.definitions.join(
+                                                "; ",
+                                              )}
+                                            </p>
+                                          </div>
+                                        ) : null}
+                                        {match.dictionaryLookup.response
+                                          ?.status === "needs-review" ? (
+                                          <fieldset className="mt-2 space-y-2">
+                                            <legend className="text-sm font-semibold text-[var(--ink)]">
+                                              Choose the matching dictionary
+                                              entry
+                                            </legend>
+                                            {match.dictionaryLookup.response.candidates.map(
+                                              (candidate, index) => (
+                                                <label
+                                                  className="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--line)] bg-white p-3 text-sm leading-6 text-[var(--ink)]"
+                                                  key={`${candidate.entry_id}-${candidate.reading ?? "no-reading"}`}
+                                                >
+                                                  <input
+                                                    checked={
+                                                      match.dictionaryLookup
+                                                        .selectedCandidateIndex ===
+                                                      index
+                                                    }
+                                                    className="mt-1 size-4 accent-[var(--accent-dark)]"
+                                                    name={`dictionary-${match.id}`}
+                                                    onChange={() =>
+                                                      updateMatch(
+                                                        imageResult.imageId,
+                                                        match.id,
+                                                        (currentMatch) => ({
+                                                          ...currentMatch,
+                                                          dictionaryLookup: {
+                                                            ...currentMatch.dictionaryLookup,
+                                                            selectedCandidateIndex:
+                                                              index,
+                                                          },
+                                                        }),
+                                                      )
+                                                    }
+                                                    type="radio"
+                                                  />
+                                                  <span>
+                                                    <strong>
+                                                      {candidate.headword}
+                                                    </strong>
+                                                    {candidate.reading
+                                                      ? ` (${candidate.reading})`
+                                                      : ""}{" "}
+                                                    —{" "}
+                                                    {candidate.definitions.join(
+                                                      "; ",
+                                                    )}
+                                                  </span>
+                                                </label>
+                                              ),
+                                            )}
+                                          </fieldset>
+                                        ) : null}
+                                        {match.dictionaryLookup.response
+                                          ?.status === "not-found" ? (
+                                          <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                                            No local dictionary entry was found
+                                            for this reviewed expression or its
+                                            plain form.
+                                          </p>
+                                        ) : null}
+                                        {match.dictionaryLookup.errorMessage ? (
+                                          <p
+                                            className="mt-2 text-sm leading-6 text-[var(--error)]"
+                                            role="alert"
                                           >
-                                            {dictionaryStatusLabel(match.dictionaryLookup.response.status)}
-                                          </span>
+                                            {
+                                              match.dictionaryLookup
+                                                .errorMessage
+                                            }
+                                          </p>
                                         ) : null}
                                       </div>
-                                      {dictionaryCandidate ? (
-                                        <div className="mt-2 text-sm leading-6 text-[var(--ink)]">
-                                          <p>
-                                            Dictionary form: <strong>{dictionaryCandidate.headword}</strong>
-                                            {dictionaryCandidate.match_kind === "lemma" ? " (plain form)" : ""}
-                                          </p>
-                                          {dictionaryCandidate.reading ? (
-                                            <p>Reading: {dictionaryCandidate.reading}</p>
-                                          ) : null}
-                                          <p>Definition: {dictionaryCandidate.definitions.join("; ")}</p>
-                                        </div>
-                                      ) : null}
-                                      {match.dictionaryLookup.response?.status === "needs-review" ? (
-                                        <fieldset className="mt-2 space-y-2">
-                                          <legend className="text-sm font-semibold text-[var(--ink)]">
-                                            Choose the matching dictionary entry
-                                          </legend>
-                                          {match.dictionaryLookup.response.candidates.map((candidate, index) => (
-                                            <label
-                                              className="flex cursor-pointer items-start gap-3 rounded-xl border border-[var(--line)] bg-white p-3 text-sm leading-6 text-[var(--ink)]"
-                                              key={`${candidate.entry_id}-${candidate.reading ?? "no-reading"}`}
-                                            >
-                                              <input
-                                                checked={match.dictionaryLookup.selectedCandidateIndex === index}
-                                                className="mt-1 size-4 accent-[var(--accent-dark)]"
-                                                name={`dictionary-${match.id}`}
-                                                onChange={() =>
-                                                  updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
-                                                    ...currentMatch,
-                                                    dictionaryLookup: {
-                                                      ...currentMatch.dictionaryLookup,
-                                                      selectedCandidateIndex: index,
-                                                    },
-                                                  }))
-                                                }
-                                                type="radio"
-                                              />
-                                              <span>
-                                                <strong>{candidate.headword}</strong>
-                                                {candidate.reading ? ` (${candidate.reading})` : ""} — {candidate.definitions.join("; ")}
-                                              </span>
-                                            </label>
-                                          ))}
-                                        </fieldset>
-                                      ) : null}
-                                      {match.dictionaryLookup.response?.status === "not-found" ? (
-                                        <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-                                          No local dictionary entry was found for this reviewed expression or its plain form.
-                                        </p>
-                                      ) : null}
-                                      {match.dictionaryLookup.errorMessage ? (
-                                        <p className="mt-2 text-sm leading-6 text-[var(--error)]" role="alert">
-                                          {match.dictionaryLookup.errorMessage}
-                                        </p>
-                                      ) : null}
-                                    </div>
-                                  ) : null}
-                                   </div>
-                                 ) : null}
+                                    ) : null}
+                                  </div>
+                                ) : null}
                               </div>
                               <div className="flex flex-wrap gap-2">
                                 {isEditing ? (
@@ -615,7 +916,9 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                     <button
                                       aria-label="Save corrected word"
                                       className="min-h-11 rounded-xl bg-[var(--ink)] px-3 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                      onClick={() => saveEdit(imageResult.imageId, match.id)}
+                                      onClick={() =>
+                                        saveEdit(imageResult.imageId, match.id)
+                                      }
                                       type="button"
                                     >
                                       Save
@@ -624,10 +927,16 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                       aria-label="Cancel word correction"
                                       className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                                       onClick={() => {
-                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
-                                          ...currentMatch,
-                                          editedText: currentMatch.originalOcrText ?? "",
-                                        }));
+                                        updateMatch(
+                                          imageResult.imageId,
+                                          match.id,
+                                          (currentMatch) => ({
+                                            ...currentMatch,
+                                            editedText:
+                                              currentMatch.originalOcrText ??
+                                              "",
+                                          }),
+                                        );
                                         setEditingRegionId(null);
                                       }}
                                       type="button"
@@ -640,10 +949,14 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                     aria-label="Restore dismissed region"
                                     className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                                     onClick={() =>
-                                      updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
-                                        ...currentMatch,
-                                        reviewStatus: "unreviewed",
-                                      }))
+                                      updateMatch(
+                                        imageResult.imageId,
+                                        match.id,
+                                        (currentMatch) => ({
+                                          ...currentMatch,
+                                          reviewStatus: "unreviewed",
+                                        }),
+                                      )
                                     }
                                     type="button"
                                   >
@@ -656,7 +969,12 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                         <button
                                           aria-label="Save corrected sentence context"
                                           className="min-h-11 rounded-xl bg-[var(--ink)] px-3 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                          onClick={() => saveSentenceContextEdit(imageResult.imageId, match.id)}
+                                          onClick={() =>
+                                            saveSentenceContextEdit(
+                                              imageResult.imageId,
+                                              match.id,
+                                            )
+                                          }
                                           type="button"
                                         >
                                           Save context
@@ -665,10 +983,16 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                           aria-label="Cancel sentence context correction"
                                           className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                                           onClick={() => {
-                                            updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
-                                              ...currentMatch,
-                                              editedSentenceContext: currentMatch.originalSentenceContext ?? "",
-                                            }));
+                                            updateMatch(
+                                              imageResult.imageId,
+                                              match.id,
+                                              (currentMatch) => ({
+                                                ...currentMatch,
+                                                editedSentenceContext:
+                                                  currentMatch.originalSentenceContext ??
+                                                  "",
+                                              }),
+                                            );
                                             setEditingContextRegionId(null);
                                           }}
                                           type="button"
@@ -680,7 +1004,9 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                       <button
                                         aria-label={`Edit context for ${match.editedText || "extracted word"}`}
                                         className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                        onClick={() => setEditingContextRegionId(match.id)}
+                                        onClick={() =>
+                                          setEditingContextRegionId(match.id)
+                                        }
                                         type="button"
                                       >
                                         Edit context
@@ -689,7 +1015,10 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                     <button
                                       aria-label={`Look up dictionary entry for ${match.editedText || "extracted word"}`}
                                       className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)] disabled:cursor-wait disabled:opacity-60"
-                                      disabled={match.dictionaryLookup.isLoading || !match.editedText.trim()}
+                                      disabled={
+                                        match.dictionaryLookup.isLoading ||
+                                        !match.editedText.trim()
+                                      }
                                       onClick={() =>
                                         void lookUpDictionary(
                                           imageResult.imageId,
@@ -699,37 +1028,55 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                       }
                                       type="button"
                                     >
-                                      {match.dictionaryLookup.isLoading ? "Looking up" : "Look up dictionary"}
+                                      {match.dictionaryLookup.isLoading
+                                        ? "Looking up"
+                                        : "Look up dictionary"}
                                     </button>
                                     <button
                                       aria-label={`Edit ${match.editedText || "extracted word"}`}
                                       className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                      onClick={() => setEditingRegionId(match.id)}
+                                      onClick={() =>
+                                        setEditingRegionId(match.id)
+                                      }
                                       type="button"
                                     >
                                       Edit
                                     </button>
                                     <button
+                                      aria-label={`Set source for ${match.editedText || "extracted word"}`}
+                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                      onClick={() => setEditingSourceRegionId(match.id)}
+                                      type="button"
+                                    >
+                                      {match.sourceName.trim() ? "Source" : "Add source"}
+                                    </button>
+                                    <button
                                       aria-label={`Accept ${match.editedText || "extracted word"}`}
                                       className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                                       onClick={() =>
-                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
-                                          ...currentMatch,
-                                          reviewStatus: "reviewed",
-                                        }))
+                                        void saveAcceptedVocabulary(
+                                          imageResult.imageId,
+                                          match.id,
+                                        )
                                       }
                                       type="button"
                                     >
-                                      {match.reviewStatus === "reviewed" ? "Reviewed" : "Accept"}
+                                      {match.reviewStatus === "reviewed"
+                                        ? "Reviewed"
+                                        : "Accept"}
                                     </button>
                                     <button
                                       aria-label={`Remove ${match.editedText || "highlighted region"}`}
                                       className="min-h-11 rounded-xl border border-[var(--error-line)] px-3 text-sm font-bold text-[var(--error)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
                                       onClick={() =>
-                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
-                                          ...currentMatch,
-                                          reviewStatus: "dismissed",
-                                        }))
+                                        updateMatch(
+                                          imageResult.imageId,
+                                          match.id,
+                                          (currentMatch) => ({
+                                            ...currentMatch,
+                                            reviewStatus: "dismissed",
+                                          }),
+                                        )
                                       }
                                       type="button"
                                     >
@@ -739,6 +1086,88 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                                 )}
                               </div>
                             </div>
+                            {isEditingSource && !isDismissed ? (
+                              <div className="mt-3 rounded-xl border border-[var(--line)] bg-white p-3">
+                                <label className="block">
+                                  <span className="text-sm font-bold text-[var(--ink)]">Reading source (optional)</span>
+                                  <span className="mt-1 block text-sm leading-6 text-[var(--muted)]">
+                                    Choose a saved source or enter a new book title for this word.
+                                  </span>
+                                  <input
+                                    autoFocus
+                                    className="mt-2 min-h-11 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 text-base text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                    onChange={(event) =>
+                                      updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                        ...currentMatch,
+                                        sourceName: event.target.value,
+                                      }))
+                                    }
+                                    placeholder="Enter a book or source title here"
+                                    value={match.sourceName}
+                                  />
+                                </label>
+                                {matchingSources.length > 0 ? (
+                                  <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--background)] p-2">
+                                    <p className="px-2 pb-2 text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                                      Saved sources
+                                    </p>
+                                    <ul className="space-y-1">
+                                      {matchingSources.map((source) => (
+                                        <li key={source.id}>
+                                          <button
+                                            aria-label={`Use saved source ${source.name}`}
+                                            className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-semibold text-[var(--ink)] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                            disabled={isSavingSource}
+                                            onClick={() =>
+                                              updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                                ...currentMatch,
+                                                sourceName: source.name,
+                                              }))
+                                            }
+                                            type="button"
+                                          >
+                                            {source.name}
+                                          </button>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                ) : null}
+                                <div className="mt-3 flex flex-wrap gap-2">
+                                  <button
+                                    className="min-h-11 rounded-xl bg-[var(--ink)] px-3 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                    disabled={isSavingSource}
+                                    onClick={() => void saveSourceForMatch(imageResult.imageId, match.id)}
+                                    type="button"
+                                  >
+                                    {isSavingSource ? "Saving source" : "Save source"}
+                                  </button>
+                                  {match.sourceName.trim() ? (
+                                    <button
+                                      className="min-h-11 rounded-xl border border-[var(--error-line)] px-3 text-sm font-bold text-[var(--error)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+                                      disabled={isSavingSource}
+                                      onClick={() =>
+                                        updateMatch(imageResult.imageId, match.id, (currentMatch) => ({
+                                          ...currentMatch,
+                                          sourceName: "",
+                                        }))
+                                      }
+                                      type="button"
+                                    >
+                                      Clear source
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                    disabled={isSavingSource}
+                                    onClick={() => setEditingSourceRegionId(null)}
+                                    type="button"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
                           </li>
                         );
                       })}
@@ -752,7 +1181,9 @@ function BatchResultsContent({ results }: BatchResultsProps) {
                       }}
                     >
                       <label className="min-w-0 flex-1">
-                        <span className="sr-only">Manually add a word for {imageResult.fileName}</span>
+                        <span className="sr-only">
+                          Manually add a word for {imageResult.fileName}
+                        </span>
                         <input
                           className="min-h-11 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 text-base text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                           onChange={(event) =>
@@ -791,10 +1222,19 @@ function BatchResultsContent({ results }: BatchResultsProps) {
   );
 }
 
-export function BatchResults({ results }: BatchResultsProps) {
+export function BatchResults({
+  onVocabularyAccepted,
+  results,
+}: BatchResultsProps) {
   const resultKey = results.images
     .map((image) => `${image.image_id}-${image.status}-${image.file_name}`)
     .join("|");
 
-  return <BatchResultsContent key={resultKey} results={results} />;
+  return (
+    <BatchResultsContent
+      key={resultKey}
+      onVocabularyAccepted={onVocabularyAccepted}
+      results={results}
+    />
+  );
 }
