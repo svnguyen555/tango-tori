@@ -509,6 +509,15 @@ describe("BatchCaptureView", () => {
     expect(within(resultsSection).getByText("Reading: はじまる")).toBeVisible();
     expect(within(resultsSection).getByText("Definition: to begin; to start")).toBeVisible();
     expect(within(resultsSection).getByText("始まらない")).toBeVisible();
+    expect(within(resultsSection).getByText("会議はまだ始まらない。")).toBeVisible();
+    const exportHeading = screen.getByRole("heading", { name: "Export vocabulary batch" });
+    const exportSection = exportHeading.closest("section");
+    if (!exportSection) {
+      throw new Error("Export vocabulary batch section was not found.");
+    }
+    expect(await within(exportSection).findByText("始まる")).toBeVisible();
+    expect(within(exportSection).queryByText("始まらない")).not.toBeInTheDocument();
+    expect(within(exportSection).getByText("会議はまだ始まらない。")).toBeVisible();
     expect(lookupDictionaryExpression).toHaveBeenCalledWith("始まらない");
     expect(
       within(resultsSection).queryByRole("button", {

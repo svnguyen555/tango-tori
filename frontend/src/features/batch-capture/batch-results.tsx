@@ -202,7 +202,7 @@ function selectedDictionaryCandidate(
 function currentVocabularyValues(match: EditableRegionMatch) {
   const dictionaryCandidate = selectedDictionaryCandidate(match);
   return {
-    expression: match.editedText.trim(),
+    expression: dictionaryCandidate?.headword ?? match.editedText.trim(),
     sentence: match.editedSentenceContext.trim(),
     reading: dictionaryCandidate?.reading ?? match.reading_text,
     definition: dictionaryCandidate?.definitions.join("; ") ?? null,
