@@ -331,29 +331,14 @@ export function BatchCaptureView() {
         {batchResults ? (
           <div ref={batchResultsRef} tabIndex={-1}>
             <BatchResults
-              onVocabularyAccepted={(item) =>
-                setExportVocabularyItems((currentItems) =>
-                  currentItems.some((currentItem) => currentItem.id === item.id)
-                    ? currentItems.map((currentItem) =>
-                        currentItem.id === item.id ? item : currentItem,
-                      )
-                    : [...currentItems, item],
-                )
-              }
+              onVocabularyItemsChange={setExportVocabularyItems}
               results={batchResults}
             />
           </div>
         ) : null}
 
         {batchResults ? (
-          <ExportVocabularyBatch
-            items={exportVocabularyItems}
-            onRemove={(vocabularyId) =>
-              setExportVocabularyItems((currentItems) =>
-                currentItems.filter((item) => item.id !== vocabularyId),
-              )
-            }
-          />
+          <ExportVocabularyBatch items={exportVocabularyItems} />
         ) : null}
       </div>
     </main>

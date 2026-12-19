@@ -24,7 +24,7 @@ import {
 
 import type { ExportVocabularyBatchItem } from "./export-vocabulary-batch";
 
-type ReviewStatus = "unreviewed" | "reviewed" | "dismissed";
+type ReviewStatus = "unreviewed" | "dismissed";
 
 type DictionaryLookupState = {
   errorMessage: string | null;
@@ -53,16 +53,7 @@ type EditableRegionMatch = HighlightMatch & {
   sentenceContextReviewReasons: string[];
   dictionaryLookup: DictionaryLookupState;
   sourceName: string;
-  acceptedVocabulary: AcceptedVocabularySnapshot | null;
-};
-
-type AcceptedVocabularySnapshot = {
-  definition: string | null;
-  expression: string;
-  reading: string | null;
-  sentence: string;
-  sourceName: string | null;
-  vocabularyId: string;
+  savedVocabularyId: string | null;
 };
 
 type EditableImageResult = {
@@ -78,7 +69,7 @@ type EditableImageResult = {
 
 type BatchResultsProps = {
   results: BatchExtractionResponse;
-  onVocabularyAccepted: (item: ExportVocabularyBatchItem) => void;
+  onVocabularyItemsChange: (items: ExportVocabularyBatchItem[]) => void;
 };
 
 function createRegionId(imageId: string, regionIndex: number): string {
@@ -133,7 +124,7 @@ function toEditableImageResult(
           selectedCandidateIndex: null,
         },
         sourceName: "",
-        acceptedVocabulary: null,
+        savedVocabularyId: null,
       }),
     ),
     warnings: imageResult.extraction.warnings,
@@ -208,7 +199,7 @@ function selectedDictionaryCandidate(
   return response.candidates[selectedCandidateIndex] ?? null;
 }
 
-function currentVocabularyValues(match: EditableRegionMatch): Omit<AcceptedVocabularySnapshot, "vocabularyId"> {
+function currentVocabularyValues(match: EditableRegionMatch) {
   const dictionaryCandidate = selectedDictionaryCandidate(match);
   return {
     expression: match.editedText.trim(),
@@ -219,19 +210,12 @@ function currentVocabularyValues(match: EditableRegionMatch): Omit<AcceptedVocab
   };
 }
 
-function hasUnsavedVocabularyChanges(match: EditableRegionMatch): boolean {
-  if (!match.acceptedVocabulary) {
-    return false;
-  }
-
-  const currentValues = currentVocabularyValues(match);
-  return (
-    currentValues.expression !== match.acceptedVocabulary.expression ||
-    currentValues.sentence !== match.acceptedVocabulary.sentence ||
-    currentValues.reading !== match.acceptedVocabulary.reading ||
-    currentValues.definition !== match.acceptedVocabulary.definition ||
-    currentValues.sourceName !== match.acceptedVocabulary.sourceName
-  );
+function toExportVocabularyBatchItem(match: EditableRegionMatch): ExportVocabularyBatchItem {
+  const vocabularyValues = currentVocabularyValues(match);
+  return {
+    id: match.id,
+    ...vocabularyValues,
+  };
 }
 
 function countExtractedWords(imageResult: EditableImageResult): number {
@@ -256,7 +240,7 @@ function createReviewState(
 }
 
 function BatchResultsContent({
-  onVocabularyAccepted,
+  onVocabularyItemsChange,
   results,
 }: BatchResultsProps) {
   const [images, setImages] = useState<EditableImageResult[]>(() =>
@@ -319,6 +303,19 @@ function BatchResultsContent({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dictionaryLookupQueueVersion, images]);
 
+  useEffect(() => {
+    onVocabularyItemsChange(
+      images.flatMap((image) =>
+        image.matches
+          .filter(
+            (match) =>
+              match.reviewStatus !== "dismissed" && match.editedText.trim().length > 0,
+          )
+          .map(toExportVocabularyBatchItem),
+      ),
+    );
+  }, [images, onVocabularyItemsChange]);
+
   const summary = useMemo(() => {
     const successfulImages = images.filter(
       (image) => image.status !== "failed",
@@ -359,11 +356,47 @@ function BatchResultsContent({
     );
   }
 
+  async function saveVocabularyCard(imageId: string, match: EditableRegionMatch) {
+    const vocabularyValues = currentVocabularyValues(match);
+    setSaveMessage(null);
+    setStorageError(null);
+    try {
+      const saveInput = {
+        expression: vocabularyValues.expression,
+        sentence: vocabularyValues.sentence,
+        reading: vocabularyValues.reading,
+        definition: vocabularyValues.definition,
+        sourceName: vocabularyValues.sourceName,
+      };
+      const savedVocabulary = match.savedVocabularyId
+        ? await updateVocabulary({ ...saveInput, vocabularyId: match.savedVocabularyId })
+        : await saveVocabulary(saveInput);
+      const vocabulary = "vocabulary" in savedVocabulary ? savedVocabulary.vocabulary : savedVocabulary;
+      const updatedSources = await listSources();
+      setSources(updatedSources);
+      updateMatch(imageId, match.id, (currentMatch) => ({
+        ...currentMatch,
+        savedVocabularyId: vocabulary.id,
+      }));
+      setSaveMessage(`${vocabulary.expression} was saved to your vocabulary library.`);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? error.message
+          : "Tango Tori could not save this word locally.",
+      );
+    }
+  }
+
   function saveEdit(imageId: string, matchId: string) {
-    updateMatch(imageId, matchId, (match) => ({
+    const image = images.find((currentImage) => currentImage.imageId === imageId);
+    const match = image?.matches.find((currentMatch) => currentMatch.id === matchId);
+    if (!match) {
+      return;
+    }
+    const updatedMatch: EditableRegionMatch = {
       ...match,
       editedText: match.editedText.trim(),
-      reviewStatus: "reviewed",
       dictionaryLookup: {
         errorMessage: null,
         isLoading: false,
@@ -371,19 +404,27 @@ function BatchResultsContent({
         response: null,
         selectedCandidateIndex: null,
       },
-    }));
+    };
+    updateMatch(imageId, matchId, () => updatedMatch);
     setEditingRegionId(null);
+    void saveVocabularyCard(imageId, updatedMatch);
   }
 
   function saveSentenceContextEdit(imageId: string, matchId: string) {
-    updateMatch(imageId, matchId, (match) => ({
+    const image = images.find((currentImage) => currentImage.imageId === imageId);
+    const match = image?.matches.find((currentMatch) => currentMatch.id === matchId);
+    if (!match) {
+      return;
+    }
+    const updatedMatch: EditableRegionMatch = {
       ...match,
       editedSentenceContext: match.editedSentenceContext.trim(),
       sentenceContextStatus: "manually-edited",
       sentenceContextReviewReasons: [],
-      reviewStatus: "reviewed",
-    }));
+    };
+    updateMatch(imageId, matchId, () => updatedMatch);
     setEditingContextRegionId(null);
+    void saveVocabularyCard(imageId, updatedMatch);
   }
 
   function addManualWord(imageId: string) {
@@ -409,7 +450,7 @@ function BatchResultsContent({
                   confidence: null,
                   used_fallback_ocr: false,
                   review_reasons: [],
-                  reviewStatus: "reviewed",
+                  reviewStatus: "unreviewed",
                   source: "manual",
                   originalSentenceContext: null,
                   editedSentenceContext: "",
@@ -423,7 +464,7 @@ function BatchResultsContent({
                     selectedCandidateIndex: null,
                   },
                   sourceName: "",
-                  acceptedVocabulary: null,
+                  savedVocabularyId: null,
                 },
               ],
             }
@@ -497,71 +538,6 @@ function BatchResultsContent({
     }
   }
 
-  async function saveAcceptedVocabulary(imageId: string, matchId: string) {
-    const image = images.find(
-      (currentImage) => currentImage.imageId === imageId,
-    );
-    const match = image?.matches.find(
-      (currentMatch) => currentMatch.id === matchId,
-    );
-    if (!match) {
-      return;
-    }
-
-    const vocabularyValues = currentVocabularyValues(match);
-    setSaveMessage(null);
-    setStorageError(null);
-    try {
-      const saveInput = {
-        expression: vocabularyValues.expression,
-        sentence: vocabularyValues.sentence,
-        reading: vocabularyValues.reading,
-        definition: vocabularyValues.definition,
-        sourceName: vocabularyValues.sourceName,
-      };
-      const savedVocabulary = match.acceptedVocabulary
-        ? await updateVocabulary({
-            ...saveInput,
-            vocabularyId: match.acceptedVocabulary.vocabularyId,
-          })
-        : await saveVocabulary(saveInput);
-      const vocabulary = "vocabulary" in savedVocabulary ? savedVocabulary.vocabulary : savedVocabulary;
-      const wasCreated = "wasCreated" in savedVocabulary ? savedVocabulary.wasCreated : false;
-      const updatedSources = await listSources();
-      setSources(updatedSources);
-      setSaveMessage(
-        match.acceptedVocabulary
-          ? `${vocabulary.expression} was updated in this export batch.`
-          : wasCreated
-            ? `${vocabulary.expression} was added to this export batch.`
-            : `${vocabulary.expression} is already in your vocabulary library and will not be exported again.`,
-      );
-      updateMatch(imageId, matchId, (currentMatch) => ({
-        ...currentMatch,
-        reviewStatus: "reviewed",
-        acceptedVocabulary: wasCreated || currentMatch.acceptedVocabulary
-          ? { ...currentVocabularyValues(currentMatch), vocabularyId: vocabulary.id }
-          : null,
-      }));
-      if (wasCreated || match.acceptedVocabulary) {
-        onVocabularyAccepted({
-          id: vocabulary.id,
-          expression: vocabulary.expression,
-          sentence: vocabulary.sentence,
-          reading: vocabulary.reading,
-          definition: vocabulary.definition,
-          sourceName: vocabularyValues.sourceName,
-        });
-      }
-    } catch (error) {
-      setStorageError(
-        error instanceof Error
-          ? error.message
-          : "Tango Tori could not save this word locally.",
-      );
-    }
-  }
-
   async function saveSourceForMatch(imageId: string, matchId: string) {
     const image = images.find((currentImage) => currentImage.imageId === imageId);
     const match = image?.matches.find((currentMatch) => currentMatch.id === matchId);
@@ -576,12 +552,13 @@ function BatchResultsContent({
       const source = await saveSource(match.sourceName);
       const updatedSources = await listSources();
       setSources(updatedSources);
-      updateMatch(imageId, matchId, (currentMatch) => ({
-        ...currentMatch,
+      const updatedMatch: EditableRegionMatch = {
+        ...match,
         sourceName: source.name,
-      }));
+      };
+      updateMatch(imageId, matchId, () => updatedMatch);
       setEditingSourceRegionId(null);
-      setSaveMessage(`${source.name} was saved as a reusable source.`);
+      await saveVocabularyCard(imageId, updatedMatch);
     } catch (error) {
       setStorageError(
         error instanceof Error
@@ -735,7 +712,6 @@ function BatchResultsContent({
                           source.normalizedName.includes(normalizedSourceQuery),
                         );
                         const isDismissed = match.reviewStatus === "dismissed";
-                        const hasUnsavedChanges = hasUnsavedVocabularyChanges(match);
                         const dictionaryCandidate =
                           selectedDictionaryCandidate(match);
                         return (
@@ -790,14 +766,6 @@ function BatchResultsContent({
                                 ) : null}
                                 {match.sourceName.trim() ? (
                                   <p className="mt-2 text-sm text-[var(--muted)]">Source: {match.sourceName.trim()}</p>
-                                ) : null}
-                                {hasUnsavedChanges ? (
-                                  <p
-                                    className="mt-2 text-sm font-semibold text-[var(--accent-dark)]"
-                                    role="status"
-                                  >
-                                    You have unsaved changes.
-                                  </p>
                                 ) : null}
                                 {match.reading_text ? (
                                   <p className="mt-1 text-sm text-[var(--muted)]">
@@ -1108,25 +1076,6 @@ function BatchResultsContent({
                                       {match.sourceName.trim() ? "Source" : "Add source"}
                                     </button>
                                     <button
-                                      aria-label={`${match.acceptedVocabulary ? "Save changes to" : match.reviewStatus === "reviewed" ? "Review" : "Accept"} ${match.editedText || "extracted word"}`}
-                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                      onClick={() =>
-                                        void saveAcceptedVocabulary(
-                                          imageResult.imageId,
-                                          match.id,
-                                        )
-                                      }
-                                      type="button"
-                                    >
-                                      {match.acceptedVocabulary
-                                        ? hasUnsavedChanges
-                                          ? "Save changes"
-                                          : "Reviewed"
-                                        : match.reviewStatus === "reviewed"
-                                          ? "Reviewed"
-                                          : "Accept"}
-                                    </button>
-                                    <button
                                       aria-label={`Remove ${match.editedText || "highlighted region"}`}
                                       className="min-h-11 rounded-xl border border-[var(--error-line)] px-3 text-sm font-bold text-[var(--error)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
                                       onClick={() =>
@@ -1284,7 +1233,7 @@ function BatchResultsContent({
 }
 
 export function BatchResults({
-  onVocabularyAccepted,
+  onVocabularyItemsChange,
   results,
 }: BatchResultsProps) {
   const resultKey = results.images
@@ -1294,7 +1243,7 @@ export function BatchResults({
   return (
     <BatchResultsContent
       key={resultKey}
-      onVocabularyAccepted={onVocabularyAccepted}
+      onVocabularyItemsChange={onVocabularyItemsChange}
       results={results}
     />
   );

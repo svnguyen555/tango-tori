@@ -338,7 +338,10 @@ describe("BatchCaptureView", () => {
     await waitFor(() =>
       expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "start" }),
     );
-    expect(screen.getByText("経験")).toBeVisible();
+    const batchResultsHeading = await screen.findByRole("heading", {
+      name: "Batch extraction report",
+    });
+    expect(within(batchResultsHeading.closest("section")!).getByText("経験")).toBeVisible();
     expect(screen.getByText("This page could not be processed. You can retry it later.")).toBeVisible();
   });
 
@@ -375,8 +378,8 @@ describe("BatchCaptureView", () => {
     await user.type(correctionInput, "厭わずに");
     await user.click(screen.getByRole("button", { name: "Save corrected word" }));
 
-    expect(screen.getByText("厭わずに")).toBeVisible();
-    expect(screen.getByText("Original OCR: 厭わずにも")).toBeVisible();
+    expect(within(resultsSection).getByText("厭わずに")).toBeVisible();
+    expect(within(resultsSection).getByText("Original OCR: 厭わずにも")).toBeVisible();
   });
 
   it("updates a page report when a user removes a result and manually adds a word", async () => {
@@ -393,7 +396,7 @@ describe("BatchCaptureView", () => {
     }
     await user.click(within(resultsSection).getByRole("button", { name: "Remove 厭わずにも" }));
 
-    expect(screen.getByText("Dismissed region")).toBeVisible();
+    expect(within(resultsSection).getByText("Dismissed region")).toBeVisible();
     expect(screen.getByText("0 extracted words")).toBeVisible();
 
     await user.type(
@@ -402,7 +405,7 @@ describe("BatchCaptureView", () => {
     );
     await user.click(within(resultsSection).getByRole("button", { name: "Add word" }));
 
-    expect(screen.getByText("反射的")).toBeVisible();
+    expect(within(resultsSection).getByText("反射的")).toBeVisible();
     expect(screen.getByText("1 extracted word")).toBeVisible();
     expect(screen.getByText("Manually added")).toBeVisible();
   });
@@ -427,9 +430,9 @@ describe("BatchCaptureView", () => {
     await user.type(contextInput, "彼女は厭わずに進んだ。");
     await user.click(screen.getByRole("button", { name: "Save corrected sentence context" }));
 
-    expect(screen.getByText("彼女は厭わずに進んだ。")).toBeVisible();
-    expect(screen.getByText("Original context: 彼女は厭わずにも進んだ。")).toBeVisible();
-    expect(screen.getByText("Context: manually edited")).toBeVisible();
+    expect(within(resultsSection).getByText("彼女は厭わずに進んだ。")).toBeVisible();
+    expect(within(resultsSection).getByText("Original context: 彼女は厭わずにも進んだ。")).toBeVisible();
+    expect(within(resultsSection).getByText("Context: manually edited")).toBeVisible();
   });
 
   it("shows a plain-form dictionary entry while preserving the reviewed source expression", async () => {
@@ -501,11 +504,11 @@ describe("BatchCaptureView", () => {
     if (!resultsSection) {
       throw new Error("Batch results section was not found.");
     }
-    expect(await screen.findByText("Dictionary match")).toBeVisible();
-    expect(screen.getByText(/Dictionary form:/)).toHaveTextContent("始まる");
-    expect(screen.getByText("Reading: はじまる")).toBeVisible();
-    expect(screen.getByText("Definition: to begin; to start")).toBeVisible();
-    expect(screen.getByText("始まらない")).toBeVisible();
+    expect(await within(resultsSection).findByText("Dictionary match")).toBeVisible();
+    expect(within(resultsSection).getByText(/Dictionary form:/)).toHaveTextContent("始まる");
+    expect(within(resultsSection).getByText("Reading: はじまる")).toBeVisible();
+    expect(within(resultsSection).getByText("Definition: to begin; to start")).toBeVisible();
+    expect(within(resultsSection).getByText("始まらない")).toBeVisible();
     expect(lookupDictionaryExpression).toHaveBeenCalledWith("始まらない");
     expect(
       within(resultsSection).queryByRole("button", {
@@ -563,7 +566,7 @@ describe("BatchCaptureView", () => {
     expect(lookupDictionaryExpression).toHaveBeenCalledWith("経験値");
   });
 
-  it("adds a newly accepted word with its per-card source to the current export batch", async () => {
+  it("adds report cards to the current export batch and synchronizes a saved source", async () => {
     const user = userEvent.setup();
     extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
     lookupDictionaryExpression.mockResolvedValue({
@@ -600,9 +603,6 @@ describe("BatchCaptureView", () => {
     await waitFor(() =>
       expect(listSources()).resolves.toEqual([expect.objectContaining({ name: "進撃の巨人" })]),
     );
-    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
-
-    expect(await screen.findByText("経験 was added to this export batch.")).toBeVisible();
     const exportHeading = screen.getByRole("heading", { name: "Export vocabulary batch" });
     const exportSection = exportHeading.closest("section");
     if (!exportSection) {
@@ -615,9 +615,10 @@ describe("BatchCaptureView", () => {
     expect((await listVocabulary())[0]).toEqual(
       expect.objectContaining({ expression: "経験", sources: [expect.objectContaining({ name: "進撃の巨人" })] }),
     );
+    expect(within(resultsSection).queryByRole("button", { name: "Accept 経験" })).not.toBeInTheDocument();
   });
 
-  it("lets a user save accepted card changes after dictionary enrichment", async () => {
+  it("synchronizes automatic dictionary enrichment to the current export batch", async () => {
     const user = userEvent.setup();
     extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
     let resolveLookup: ((response: {
@@ -648,10 +649,6 @@ describe("BatchCaptureView", () => {
       throw new Error("Batch results section was not found.");
     }
 
-    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
-    expect(await screen.findByText("経験 was added to this export batch.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save changes to 経験" })).toHaveTextContent("Reviewed");
-
     resolveLookup?.({
       source_expression: "経験",
       status: "matched",
@@ -668,21 +665,16 @@ describe("BatchCaptureView", () => {
       ],
     });
 
-    expect(await screen.findByText("You have unsaved changes.")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Save changes to 経験" }));
-    expect(await screen.findByText("経験 was updated in this export batch.")).toBeVisible();
-    expect(screen.queryByText("You have unsaved changes.")).not.toBeInTheDocument();
-
     const exportHeading = screen.getByRole("heading", { name: "Export vocabulary batch" });
     const exportSection = exportHeading.closest("section");
     if (!exportSection) {
       throw new Error("Export vocabulary batch section was not found.");
     }
-    expect(within(exportSection).getByText("experience")).toBeVisible();
-    expect((await listVocabulary())[0]).toEqual(expect.objectContaining({ definition: "experience" }));
+    expect(await within(exportSection).findByText("experience")).toBeVisible();
+    expect(await listVocabulary()).toEqual([]);
   });
 
-  it("keeps an accepted card editable after word, context, and source changes", async () => {
+  it("synchronizes manual additions and explicit word, context, and source saves", async () => {
     const user = userEvent.setup();
     extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
     render(<BatchCaptureView />);
@@ -694,44 +686,47 @@ describe("BatchCaptureView", () => {
       throw new Error("Batch results section was not found.");
     }
 
-    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
-    expect(await screen.findByText("経験 was added to this export batch.")).toBeVisible();
+    const exportHeading = screen.getByRole("heading", { name: "Export vocabulary batch" });
+    const exportSection = exportHeading.closest("section");
+    if (!exportSection) {
+      throw new Error("Export vocabulary batch section was not found.");
+    }
+
+    await user.type(
+      within(resultsSection).getByRole("textbox", { name: "Manually add a word for page-one.jpg" }),
+      "手動語",
+    );
+    await user.click(within(resultsSection).getByRole("button", { name: "Add word" }));
+    expect(await within(exportSection).findByText("手動語")).toBeVisible();
 
     await user.click(within(resultsSection).getByRole("button", { name: "Edit 経験" }));
     const wordInput = screen.getByRole("textbox", { name: "Correct extracted word" });
     await user.clear(wordInput);
     await user.type(wordInput, "経験値");
     await user.click(screen.getByRole("button", { name: "Save corrected word" }));
-    expect(screen.getByText("You have unsaved changes.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save changes to 経験値" })).toHaveTextContent(
-      "Save changes",
-    );
-
-    await user.click(screen.getByRole("button", { name: "Save changes to 経験値" }));
-    expect(await screen.findByText("経験値 was updated in this export batch.")).toBeVisible();
+    expect(await within(exportSection).findByText("経験値")).toBeVisible();
 
     await user.click(within(resultsSection).getByRole("button", { name: "Edit context for 経験値" }));
     const contextInput = screen.getByRole("textbox", { name: "Correct sentence context" });
     await user.clear(contextInput);
     await user.type(contextInput, "経験値を積んだ。");
     await user.click(screen.getByRole("button", { name: "Save corrected sentence context" }));
-    expect(screen.getByRole("button", { name: "Save changes to 経験値" })).toHaveTextContent(
-      "Save changes",
-    );
-
-    await user.click(screen.getByRole("button", { name: "Save changes to 経験値" }));
-    await screen.findByText("経験値 was updated in this export batch.");
+    expect(await within(exportSection).findByText("経験値を積んだ。")).toBeVisible();
     await user.click(within(resultsSection).getByRole("button", { name: "Set source for 経験値" }));
     await user.type(screen.getByRole("textbox", { name: /reading source/i }), "練習帳");
     await user.click(screen.getByRole("button", { name: "Save source" }));
 
-    expect(await screen.findByText("You have unsaved changes.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save changes to 経験値" })).toHaveTextContent(
-      "Save changes",
+    expect(await within(exportSection).findByText("Source: 練習帳")).toBeVisible();
+    expect((await listVocabulary())[0]).toEqual(
+      expect.objectContaining({
+        expression: "経験値",
+        sentence: "経験値を積んだ。",
+        sources: [expect.objectContaining({ name: "練習帳" })],
+      }),
     );
   });
 
-  it("links a known word to a new source without adding it to the current export batch", async () => {
+  it("keeps an existing library word in the current export batch while linking a new source", async () => {
     const user = userEvent.setup();
     await saveVocabulary({
       expression: "経験",
@@ -754,10 +749,8 @@ describe("BatchCaptureView", () => {
     await user.click(within(resultsSection).getByRole("button", { name: "Set source for 経験" }));
     await user.type(screen.getByRole("textbox", { name: /reading source/i }), "新しい本");
     await user.click(screen.getByRole("button", { name: "Save source" }));
-    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
 
-    expect(await screen.findByText(/経験 is already in your vocabulary library/i)).toBeVisible();
-    expect(screen.getByText("0 words ready")).toBeVisible();
+    expect(screen.getByText("1 word ready")).toBeVisible();
     expect((await listVocabulary())[0]).toEqual(
       expect.objectContaining({
         sentence: "最初の文。",

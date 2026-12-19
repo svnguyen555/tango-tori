@@ -18,7 +18,6 @@ export type ExportVocabularyBatchItem = {
 
 type ExportVocabularyBatchProps = {
   items: ExportVocabularyBatchItem[];
-  onRemove: (vocabularyId: string) => void;
 };
 
 type ExportState =
@@ -45,7 +44,7 @@ function toAnkiExportCard(item: ExportVocabularyBatchItem): AnkiExportCard {
   };
 }
 
-export function ExportVocabularyBatch({ items, onRemove }: ExportVocabularyBatchProps) {
+export function ExportVocabularyBatch({ items }: ExportVocabularyBatchProps) {
   const [deckName, setDeckName] = useState("");
   const [savedDecks, setSavedDecks] = useState<AnkiDeck[]>([]);
   const [deckLoadError, setDeckLoadError] = useState<string | null>(null);
@@ -125,7 +124,7 @@ export function ExportVocabularyBatch({ items, onRemove }: ExportVocabularyBatch
 
       {items.length === 0 ? (
         <p className="mt-5 rounded-2xl border border-dashed border-[var(--line-strong)] bg-[var(--paper)] p-5 text-sm leading-6 text-[var(--muted)]">
-          Accept a newly reviewed word to add it to this export batch. Words already in your vocabulary library are kept out of future exports.
+          Words from the extraction report appear here automatically. Add, edit, remove, or restore them there to update this export batch.
         </p>
       ) : (
         <>
@@ -187,7 +186,7 @@ export function ExportVocabularyBatch({ items, onRemove }: ExportVocabularyBatch
           <ul className="mt-5 space-y-3">
             {items.map((item) => (
               <li className="rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4" key={item.id}>
-                <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
                   <div className="min-w-0 flex-1">
                     <h3 className="break-words text-lg font-bold text-[var(--ink)]">{item.expression}</h3>
                     {item.reading ? <p className="mt-1 text-sm text-[var(--muted)]">{item.reading}</p> : null}
@@ -195,7 +194,6 @@ export function ExportVocabularyBatch({ items, onRemove }: ExportVocabularyBatch
                     {item.sentence ? <p className="mt-2 border-l-2 border-[var(--accent)] pl-3 text-sm leading-6 text-[var(--ink)]">{item.sentence}</p> : null}
                     {item.sourceName ? <p className="mt-3 text-xs font-semibold text-[var(--muted)]">Source: {item.sourceName}</p> : null}
                   </div>
-                  <button aria-label={`Remove ${item.expression} from export batch`} className="min-h-11 rounded-xl border border-[var(--error-line)] px-3 text-sm font-bold text-[var(--error)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]" onClick={() => onRemove(item.id)} type="button">Remove</button>
                 </div>
               </li>
             ))}

@@ -33,7 +33,7 @@ describe("ExportVocabularyBatch", () => {
   it("exports a complete card and remembers the entered deck name after success", async () => {
     const user = userEvent.setup();
     vi.mocked(downloadAnkiPackage).mockResolvedValue({ fileName: "Tango Tori Reading 2026-12-18 14-35.apkg" });
-    render(<ExportVocabularyBatch items={[exportItem]} onRemove={vi.fn()} />);
+    render(<ExportVocabularyBatch items={[exportItem]} />);
 
     await user.type(screen.getByRole("combobox", { name: /anki deck name/i }), "Reading");
     await user.click(screen.getByRole("button", { name: "Download Anki package (.apkg)" }));
@@ -47,7 +47,7 @@ describe("ExportVocabularyBatch", () => {
   it("retains cards and reports a recoverable export failure", async () => {
     const user = userEvent.setup();
     vi.mocked(downloadAnkiPackage).mockRejectedValue(new Error("Export service is unavailable."));
-    render(<ExportVocabularyBatch items={[exportItem]} onRemove={vi.fn()} />);
+    render(<ExportVocabularyBatch items={[exportItem]} />);
 
     await user.type(screen.getByRole("combobox", { name: /anki deck name/i }), "Reading");
     await user.click(screen.getByRole("button", { name: "Download Anki package (.apkg)" }));
