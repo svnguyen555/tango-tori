@@ -54,6 +54,7 @@ def extract_highlighted_text(
                 ocr_provider,
                 active_matching_config,
                 fallback_config,
+                highlight_detection.regions,
             )
         except OcrProcessingError:
             fallback_warnings.append(

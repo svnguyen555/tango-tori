@@ -3,8 +3,8 @@
 import cv2
 import numpy as np
 
-from app.services.fallback_ocr import FallbackOcrConfig
-from app.services.highlight_detection import BoundingBox
+from app.services.fallback_ocr import FallbackOcrConfig, _expanded_crop_box
+from app.services.highlight_detection import BoundingBox, DetectedHighlightRegion
 from app.services.ocr import OcrPageResult, OcrPoint, OcrProcessingError, OcrTextBlock
 from app.services.region_matching import RegionMatchingConfig
 from app.services.text_extraction import extract_highlighted_text
@@ -46,7 +46,11 @@ def test_extraction_sends_complete_page_to_ocr_and_matches_text() -> None:
     assert was_encoded
     provider = RecordingOcrProvider()
 
-    result = extract_highlighted_text(encoded_image.tobytes(), provider)
+    result = extract_highlighted_text(
+        encoded_image.tobytes(),
+        provider,
+        matching_config=RegionMatchingConfig(maximum_text_outside_highlight=1),
+    )
 
     assert provider.received_shape == (240, 320, 3)
     assert provider.call_count == 1
@@ -137,6 +141,8 @@ def test_extraction_uses_crop_fallback_for_unresolved_highlight() -> None:
         fallback_config=FallbackOcrConfig(
             horizontal_padding_ratio=0,
             vertical_padding_ratio=0,
+            tight_horizontal_padding_ratio=0,
+            tight_vertical_padding_ratio=0,
             target_short_side_pixels=1,
             maximum_scale=1,
         ),
@@ -174,3 +180,82 @@ def test_extraction_preserves_uncertain_match_when_fallback_ocr_fails() -> None:
         "Fallback OCR could not process highlighted region region-1.",
         "1 highlighted region(s) need OCR review.",
     ]
+
+
+def test_fallback_crop_stops_at_midpoint_of_nearby_highlight() -> None:
+    first_region = DetectedHighlightRegion(
+        id="region-1",
+        bounding_box=BoundingBox(100, 100, 60, 30),
+        detected_color="yellow",
+        confidence=0.95,
+        highlighted_pixel_ratio=0.8,
+        status="detected",
+    )
+    second_region = DetectedHighlightRegion(
+        id="region-2",
+        bounding_box=BoundingBox(180, 100, 60, 30),
+        detected_color="yellow",
+        confidence=0.95,
+        highlighted_pixel_ratio=0.8,
+        status="detected",
+    )
+
+    crop_box = _expanded_crop_box(
+        first_region,
+        image_width=400,
+        image_height=300,
+        config=FallbackOcrConfig(),
+        neighboring_regions=[first_region, second_region],
+    )
+
+    assert crop_box == BoundingBox(40, 78, 130, 74)
+
+
+class EnhancedCropFallbackOcrProvider:
+    def __init__(self) -> None:
+        self.call_count = 0
+
+    def recognize(self, image: np.ndarray) -> OcrPageResult:
+        self.call_count += 1
+        if self.call_count in (1, 2):
+            return OcrPageResult(blocks=[], warnings=[])
+        if self.call_count == 3:
+            crop_height, crop_width = image.shape[:2]
+            crop_box = BoundingBox(0, 0, crop_width, crop_height)
+            return OcrPageResult(
+                blocks=[
+                    OcrTextBlock(
+                        id="enhanced-crop-ocr",
+                        text="複雑",
+                        confidence=0.95,
+                        bounding_box=crop_box,
+                        polygon=(
+                            OcrPoint(0, 0),
+                            OcrPoint(crop_width, 0),
+                            OcrPoint(crop_width, crop_height),
+                            OcrPoint(0, crop_height),
+                        ),
+                        orientation="horizontal",
+                    )
+                ],
+                warnings=[],
+            )
+        raise AssertionError("Fallback OCR should stop after the successful enhanced crop.")
+
+
+def test_extraction_uses_contrast_normalized_tight_crop_before_expanding() -> None:
+    image = np.full((240, 320, 3), 245, dtype=np.uint8)
+    cv2.rectangle(image, (40, 60), (159, 87), (0, 255, 255), -1)
+    was_encoded, encoded_image = cv2.imencode(".png", image)
+    assert was_encoded
+    provider = EnhancedCropFallbackOcrProvider()
+
+    result = extract_highlighted_text(
+        encoded_image.tobytes(),
+        provider,
+        matching_config=RegionMatchingConfig(maximum_text_outside_highlight=1),
+    )
+
+    assert provider.call_count == 3
+    assert result.region_matches[0].candidate_text == "複雑"
+    assert result.region_matches[0].used_fallback_ocr is True

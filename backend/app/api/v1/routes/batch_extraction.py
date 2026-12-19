@@ -145,6 +145,7 @@ def extract_batch_text(
                 minimum_overlap=settings.ocr_minimum_match_overlap,
                 confident_overlap=settings.ocr_confident_match_overlap,
                 confident_text_score=settings.ocr_confident_text_score,
+                maximum_text_outside_highlight=settings.ocr_maximum_text_outside_highlight,
             ),
             FallbackOcrConfig(
                 horizontal_padding_ratio=settings.ocr_fallback_horizontal_padding_ratio,

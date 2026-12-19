@@ -7,8 +7,10 @@ from app.services.highlight_detection import BoundingBox, DetectedHighlightRegio
 from app.services.ocr import OcrTextBlock, OcrTextUnit
 
 CandidateSource = Literal["main-text", "possible-reading", "unknown"]
+CONTAINMENT_CONFIDENCE_WEIGHT = 0.3
 ReviewReason = Literal[
     "low-ocr-confidence",
+    "text-extends-beyond-highlight",
     "possible-furigana-only",
     "ambiguous-candidates",
     "unmatched-highlight",
@@ -21,6 +23,7 @@ class RegionMatchingConfig:
     minimum_overlap: float = 0.2
     confident_overlap: float = 0.45
     confident_text_score: float = 0.75
+    maximum_text_outside_highlight: float = 0.5
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,7 @@ class MatchedOcrBlock:
 class TextCandidate:
     text: str
     confidence: float
+    extraction_confidence: float
     source: CandidateSource
     blocks: tuple[OcrTextBlock, ...]
     overlap_ratio: float
@@ -74,6 +78,13 @@ def _intersection_area(first: BoundingBox, second: BoundingBox) -> int:
 def _overlap_ratio(highlight: BoundingBox, text_box: BoundingBox) -> float:
     text_area = text_box.width * text_box.height
     return _intersection_area(highlight, text_box) / text_area
+
+
+def _extraction_confidence(ocr_confidence: float, overlap_ratio: float) -> float:
+    containment_adjustment = (1 - CONTAINMENT_CONFIDENCE_WEIGHT) + (
+        CONTAINMENT_CONFIDENCE_WEIGHT * overlap_ratio
+    )
+    return round(ocr_confidence * containment_adjustment, 3)
 
 
 def _contains_kanji(text: str) -> bool:
@@ -133,6 +144,84 @@ def _matched_units(
     return sorted(matches, key=_reading_order_key)
 
 
+def _boxes_touch_or_overlap(first: BoundingBox, second: BoundingBox) -> bool:
+    return (
+        first.x <= second.x + second.width
+        and second.x <= first.x + first.width
+        and first.y <= second.y + second.height
+        and second.y <= first.y + first.height
+    )
+
+
+def _center_distance_squared(first: BoundingBox, second: BoundingBox) -> int:
+    first_center_x = first.x * 2 + first.width
+    first_center_y = first.y * 2 + first.height
+    second_center_x = second.x * 2 + second.width
+    second_center_y = second.y * 2 + second.height
+    return (first_center_x - second_center_x) ** 2 + (first_center_y - second_center_y) ** 2
+
+
+def _assign_units_to_separated_highlights(
+    highlights: list[DetectedHighlightRegion],
+    matches_by_highlight: list[list[_UnitMatch]],
+) -> tuple[list[list[_UnitMatch]], list[list[_UnitMatch]]]:
+    candidates_by_unit_id: dict[str, list[tuple[int, _UnitMatch]]] = {}
+    for highlight_index, unit_matches in enumerate(matches_by_highlight):
+        for unit_match in unit_matches:
+            candidates_by_unit_id.setdefault(unit_match.unit.id, []).append(
+                (highlight_index, unit_match)
+            )
+
+    assigned_unit_ids: list[set[str]] = [set() for _ in highlights]
+    displaced_unit_ids: list[set[str]] = [set() for _ in highlights]
+    for candidates in candidates_by_unit_id.values():
+        if len(candidates) == 1:
+            assigned_unit_ids[candidates[0][0]].add(candidates[0][1].unit.id)
+            continue
+        candidate_highlights = [highlights[index] for index, _ in candidates]
+        if any(
+            _boxes_touch_or_overlap(first.bounding_box, second.bounding_box)
+            for candidate_index, first in enumerate(candidate_highlights)
+            for second in candidate_highlights[candidate_index + 1 :]
+        ):
+            for highlight_index, unit_match in candidates:
+                assigned_unit_ids[highlight_index].add(unit_match.unit.id)
+            continue
+        highlight_index, unit_match = max(
+            candidates,
+            key=lambda candidate: (
+                candidate[1].overlap_ratio,
+                -_center_distance_squared(
+                    candidate[1].unit.bounding_box,
+                    highlights[candidate[0]].bounding_box,
+                ),
+                -candidate[0],
+            ),
+        )
+        assigned_unit_ids[highlight_index].add(unit_match.unit.id)
+        for displaced_highlight_index, displaced_unit_match in candidates:
+            if displaced_highlight_index != highlight_index:
+                displaced_unit_ids[displaced_highlight_index].add(displaced_unit_match.unit.id)
+
+    owned_matches = [
+        [
+            unit_match
+            for unit_match in unit_matches
+            if unit_match.unit.id in assigned_unit_ids[index]
+        ]
+        for index, unit_matches in enumerate(matches_by_highlight)
+    ]
+    displaced_matches = [
+        [
+            unit_match
+            for unit_match in unit_matches
+            if unit_match.unit.id in displaced_unit_ids[index]
+        ]
+        for index, unit_matches in enumerate(matches_by_highlight)
+    ]
+    return owned_matches, displaced_matches
+
+
 def _candidate_from_units(unit_matches: list[_UnitMatch]) -> TextCandidate:
     text = "".join(unit_match.unit.text for unit_match in unit_matches).strip()
     confidence = round(
@@ -154,6 +243,7 @@ def _candidate_from_units(unit_matches: list[_UnitMatch]) -> TextCandidate:
     return TextCandidate(
         text=text,
         confidence=confidence,
+        extraction_confidence=_extraction_confidence(confidence, overlap_ratio),
         source=source,
         blocks=blocks,
         overlap_ratio=overlap_ratio,
@@ -190,6 +280,7 @@ def _group_candidates(
             TextCandidate(
                 text=candidate.text,
                 confidence=candidate.confidence,
+                extraction_confidence=candidate.extraction_confidence,
                 source="possible-reading" if is_plausible_reading else candidate.source,
                 blocks=candidate.blocks,
                 overlap_ratio=candidate.overlap_ratio,
@@ -213,6 +304,14 @@ def _combine_main_candidates(candidates: list[TextCandidate]) -> TextCandidate |
             / sum(candidate.overlap_ratio for candidate in ordered_candidates),
             3,
         ),
+        extraction_confidence=round(
+            sum(
+                candidate.extraction_confidence * candidate.overlap_ratio
+                for candidate in ordered_candidates
+            )
+            / sum(candidate.overlap_ratio for candidate in ordered_candidates),
+            3,
+        ),
         source="main-text",
         blocks=tuple(block for candidate in ordered_candidates for block in candidate.blocks),
         overlap_ratio=round(
@@ -227,7 +326,7 @@ def _best_non_main_candidate(candidates: list[TextCandidate]) -> TextCandidate |
     non_main_candidates = [candidate for candidate in candidates if candidate.source != "main-text"]
     return max(
         non_main_candidates,
-        key=lambda candidate: (candidate.confidence, candidate.overlap_ratio),
+        key=lambda candidate: (candidate.extraction_confidence, candidate.confidence),
         default=None,
     )
 
@@ -256,13 +355,22 @@ def match_ocr_to_highlights(
     config: RegionMatchingConfig | None = None,
 ) -> list[HighlightTextMatch]:
     matching_config = config or RegionMatchingConfig()
-    matches = []
-    for highlight in highlights:
-        unit_matches = _matched_units(
-            highlight,
-            ocr_blocks,
-            matching_config.minimum_overlap,
+    matched_units_by_highlight, displaced_units_by_highlight = (
+        _assign_units_to_separated_highlights(
+            highlights,
+            [
+                _matched_units(highlight, ocr_blocks, matching_config.minimum_overlap)
+                for highlight in highlights
+            ],
         )
+    )
+    matches = []
+    for highlight, unit_matches, displaced_unit_matches in zip(
+        highlights,
+        matched_units_by_highlight,
+        displaced_units_by_highlight,
+        strict=True,
+    ):
         candidates = _group_candidates(
             unit_matches,
             matching_config.confident_text_score,
@@ -287,8 +395,18 @@ def match_ocr_to_highlights(
             or primary_candidate.overlap_ratio < matching_config.confident_overlap
         ):
             review_reasons.append("low-ocr-confidence")
+        if (
+            primary_candidate is not None
+            and 1 - primary_candidate.overlap_ratio > matching_config.maximum_text_outside_highlight
+        ):
+            review_reasons.append("text-extends-beyond-highlight")
         has_confident_primary = primary_candidate is not None and not any(
-            reason in review_reasons for reason in ("low-ocr-confidence", "possible-furigana-only")
+            reason in review_reasons
+            for reason in (
+                "low-ocr-confidence",
+                "text-extends-beyond-highlight",
+                "possible-furigana-only",
+            )
         )
         candidate_text = primary_candidate.text if has_confident_primary else None
         possible_reading_candidate = max(
@@ -321,6 +439,12 @@ def match_ocr_to_highlights(
                 primary_candidate,
                 *[candidate for candidate in alternatives if candidate != primary_candidate],
             ]
+        for displaced_candidate in _group_candidates(
+            displaced_unit_matches,
+            matching_config.confident_text_score,
+        ):
+            if displaced_candidate not in alternatives:
+                alternatives.append(displaced_candidate)
 
         matches.append(
             HighlightTextMatch(
@@ -331,7 +455,11 @@ def match_ocr_to_highlights(
                 alternatives=alternatives,
                 review_reasons=review_reasons,
                 ocr_matches=_matched_blocks(unit_matches),
-                confidence=primary_candidate.confidence if primary_candidate is not None else None,
+                confidence=(
+                    primary_candidate.extraction_confidence
+                    if primary_candidate is not None
+                    else None
+                ),
             )
         )
     return matches

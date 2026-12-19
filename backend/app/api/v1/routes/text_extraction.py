@@ -137,7 +137,7 @@ def extraction_response(file_name: str, extraction: TextExtractionResult) -> Tex
                 alternatives=[
                     TextCandidateResponse(
                         text=candidate.text,
-                        confidence=candidate.confidence,
+                        confidence=candidate.extraction_confidence,
                         source=candidate.source,
                         ocr_block_ids=[block.id for block in candidate.blocks],
                     )
@@ -189,6 +189,7 @@ def extract_image_text(
                 minimum_overlap=settings.ocr_minimum_match_overlap,
                 confident_overlap=settings.ocr_confident_match_overlap,
                 confident_text_score=settings.ocr_confident_text_score,
+                maximum_text_outside_highlight=settings.ocr_maximum_text_outside_highlight,
             ),
             fallback_config=FallbackOcrConfig(
                 horizontal_padding_ratio=settings.ocr_fallback_horizontal_padding_ratio,

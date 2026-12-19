@@ -59,6 +59,7 @@ class HighlightTextMatchResponse(BaseModel):
     review_reasons: list[
         Literal[
             "low-ocr-confidence",
+            "text-extends-beyond-highlight",
             "possible-furigana-only",
             "ambiguous-candidates",
             "unmatched-highlight",

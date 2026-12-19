@@ -14,6 +14,11 @@ export type HighlightMatch = {
   confidence: number | null;
   used_fallback_ocr: boolean;
   review_reasons: string[];
+  alternatives?: Array<{
+    text: string;
+    confidence: number;
+    source: "main-text" | "possible-reading" | "unknown";
+  }>;
   sentence_context?: {
     text: string | null;
     status: "high-confidence" | "needs-review" | "possibly-incomplete" | "not-found";

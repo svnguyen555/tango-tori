@@ -97,6 +97,73 @@ def test_text_extraction_preserves_unmatched_highlight() -> None:
     assert response_body["region_matches"][0]["review_reasons"] == ["unmatched-highlight"]
 
 
+def test_text_extraction_marks_confident_phrase_outside_highlight_for_review() -> None:
+    class BroadPhraseProvider:
+        def __init__(self) -> None:
+            self.call_count = 0
+
+        def recognize(self, image: np.ndarray) -> OcrPageResult:
+            self.call_count += 1
+            if self.call_count > 1:
+                raise OcrProcessingError("Fallback is intentionally unavailable for this test.")
+            box = BoundingBox(0, 40, 240, 28)
+            return OcrPageResult(
+                blocks=[
+                    OcrTextBlock(
+                        id="ocr-phrase",
+                        text="はうちに泊厭わず",
+                        confidence=1.0,
+                        bounding_box=box,
+                        polygon=(
+                            OcrPoint(0, 40),
+                            OcrPoint(240, 40),
+                            OcrPoint(240, 68),
+                            OcrPoint(0, 68),
+                        ),
+                        orientation="horizontal",
+                    )
+                ],
+                warnings=[],
+            )
+
+    image = np.full((240, 320, 3), 245, dtype=np.uint8)
+    cv2.rectangle(image, (100, 40), (159, 67), (0, 255, 255), -1)
+    was_encoded, encoded_image = cv2.imencode(".png", image)
+    assert was_encoded
+
+    provider = BroadPhraseProvider()
+    app.dependency_overrides[get_ocr_provider] = lambda: provider
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/v1/images/text-extraction",
+                files={"image": ("page.png", encoded_image.tobytes(), "image/png")},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    response_body = response.json()
+    match = response_body["region_matches"][0]
+    assert response_body["matched_region_count"] == 0
+    assert response_body["uncertain_region_count"] == 1
+    assert match["status"] == "uncertain"
+    assert match["candidate_text"] is None
+    assert match["confidence"] == 0.775
+    assert match["review_reasons"] == [
+        "low-ocr-confidence",
+        "text-extends-beyond-highlight",
+    ]
+    assert match["alternatives"] == [
+        {
+            "text": "はうちに泊厭わず",
+            "confidence": 0.775,
+            "source": "main-text",
+            "ocr_block_ids": ["ocr-phrase"],
+        }
+    ]
+
+
 def test_text_extraction_preserves_weak_kana_noise_without_downgrading_main_text() -> None:
     class MainTextWithWeakReadingProvider:
         def recognize(self, image: np.ndarray) -> OcrPageResult:
@@ -177,7 +244,7 @@ def test_text_extraction_preserves_weak_kana_noise_without_downgrading_main_text
     assert match["reading_text"] is None
     assert [
         (candidate["text"], candidate["confidence"]) for candidate in match["alternatives"]
-    ] == [("んんで", 0.24)]
+    ] == [("んんで", 0.236)]
     assert match["alternatives"][0]["source"] == "unknown"
     assert match["review_reasons"] == []
     assert response_body["matched_region_count"] == 1

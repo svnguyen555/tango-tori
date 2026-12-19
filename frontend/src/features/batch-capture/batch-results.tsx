@@ -145,6 +145,7 @@ function reviewReasonLabel(reviewReason: string): string {
   const labels: Record<string, string> = {
     "ambiguous-candidates": "Several OCR candidates may fit this highlight.",
     "low-ocr-confidence": "OCR confidence was low.",
+    "text-extends-beyond-highlight": "OCR may include text outside the highlight.",
     "possible-furigana-only": "Only furigana may have been recognized.",
     "uncertain-highlight-detection": "The highlight itself was uncertain.",
     "unmatched-highlight": "No usable OCR text matched this highlight.",
@@ -804,6 +805,20 @@ function BatchResultsContent({
                                     Original OCR: {match.originalOcrText}
                                   </p>
                                 ) : null}
+                                {match.source === "manual" && !isDismissed ? (
+                                  <p className="mt-1 text-sm text-[var(--muted)]">Manually entered</p>
+                                ) : null}
+                                {match.source === "extracted" &&
+                                match.used_fallback_ocr &&
+                                !isDismissed ? (
+                                  <div className="mt-2 rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--ink)]">
+                                    <p className="font-semibold">Highlight crop retry</p>
+                                    <p className="mt-1 text-[var(--muted)]">
+                                      OCR was retried on this highlighted area. Check for nearby text
+                                      or character corrections.
+                                    </p>
+                                  </div>
+                                ) : null}
                                 {match.sourceName.trim() ? (
                                   <p className="mt-2 text-sm text-[var(--muted)]">Source: {match.sourceName.trim()}</p>
                                 ) : null}
@@ -821,6 +836,34 @@ function BatchResultsContent({
                                       </li>
                                     ))}
                                   </ul>
+                                ) : null}
+                                {match.alternatives && match.alternatives.length > 0 && !isDismissed ? (
+                                  <div className="mt-3 border-t border-[var(--line)] pt-3">
+                                    <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                                      OCR suggestions
+                                    </p>
+                                    <div className="mt-2 flex flex-wrap gap-2">
+                                      {match.alternatives.map((candidate) => (
+                                        <button
+                                          className="min-h-11 rounded-xl border border-[var(--line-strong)] bg-white px-3 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--accent-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                          key={`${candidate.text}-${candidate.source}`}
+                                          onClick={() =>
+                                            updateMatch(
+                                              imageResult.imageId,
+                                              match.id,
+                                              (currentMatch) => ({
+                                                ...currentMatch,
+                                                editedText: candidate.text,
+                                              }),
+                                            )
+                                          }
+                                          type="button"
+                                        >
+                                          Use {candidate.text} ({Math.round(candidate.confidence * 100)}%)
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
                                 ) : null}
                                 {!isDismissed ? (
                                   <>

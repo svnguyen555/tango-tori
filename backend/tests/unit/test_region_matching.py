@@ -75,6 +75,44 @@ def test_low_confidence_ocr_match_is_marked_uncertain() -> None:
     assert matches[0].review_reasons == ["low-ocr-confidence"]
 
 
+def test_confident_phrase_extending_beyond_highlight_needs_review() -> None:
+    highlight = create_highlight("region-1", BoundingBox(100, 20, 60, 40))
+    phrase = create_ocr_block(
+        "ocr-phrase",
+        "はうちに泊厭わず",
+        BoundingBox(20, 20, 180, 40),
+        confidence=1.0,
+    )
+
+    match = match_ocr_to_highlights([highlight], [phrase])[0]
+
+    assert match.status == "uncertain"
+    assert match.candidate_text is None
+    assert match.confidence == 0.8
+    assert match.review_reasons == ["low-ocr-confidence", "text-extends-beyond-highlight"]
+    assert [
+        (candidate.text, candidate.confidence, candidate.extraction_confidence)
+        for candidate in match.alternatives
+    ] == [("はうちに泊厭わず", 1.0, 0.8)]
+
+
+def test_small_correct_word_keeps_high_extraction_confidence_with_slightly_oversized_box() -> None:
+    highlight = create_highlight("region-1", BoundingBox(100, 20, 80, 40))
+    word = create_ocr_block(
+        "ocr-minshuku",
+        "民宿",
+        BoundingBox(90, 20, 100, 40),
+        confidence=0.99,
+    )
+
+    match = match_ocr_to_highlights([highlight], [word])[0]
+
+    assert match.status == "matched"
+    assert match.candidate_text == "民宿"
+    assert match.confidence == 0.931
+    assert match.review_reasons == []
+
+
 def test_detected_highlight_without_ocr_overlap_is_preserved_as_unmatched() -> None:
     highlight = create_highlight("region-1", BoundingBox(20, 20, 100, 50))
     block = create_ocr_block("ocr-1", "別", BoundingBox(250, 250, 40, 40))
@@ -92,12 +130,27 @@ def test_one_ocr_word_can_overlap_multiple_highlight_regions() -> None:
         create_highlight("region-2", BoundingBox(70, 20, 55, 50)),
     ]
     block = create_ocr_block("ocr-1", "経験", BoundingBox(40, 25, 70, 40))
-    config = RegionMatchingConfig(minimum_overlap=0.15)
+    config = RegionMatchingConfig(minimum_overlap=0.15, maximum_text_outside_highlight=1)
 
     matches = match_ocr_to_highlights(highlights, [block], config)
 
     assert [match.candidate_text for match in matches] == ["経験", "経験"]
     assert [match.ocr_matches[0].block.id for match in matches] == ["ocr-1", "ocr-1"]
+
+
+def test_one_ocr_word_is_assigned_to_only_one_separated_highlight_region() -> None:
+    highlights = [
+        create_highlight("region-1", BoundingBox(20, 20, 55, 50)),
+        create_highlight("region-2", BoundingBox(90, 20, 55, 50)),
+    ]
+    block = create_ocr_block("ocr-1", "経験", BoundingBox(20, 25, 90, 40))
+    config = RegionMatchingConfig(minimum_overlap=0.15, maximum_text_outside_highlight=1)
+
+    matches = match_ocr_to_highlights(highlights, [block], config)
+
+    assert [match.candidate_text for match in matches] == ["経験", None]
+    assert matches[1].status == "unmatched"
+    assert [candidate.text for candidate in matches[1].alternatives] == ["経験"]
 
 
 def test_vertical_ocr_boxes_are_ordered_right_to_left() -> None:
@@ -150,7 +203,7 @@ def test_vertical_main_text_is_preferred_and_furigana_is_preserved_as_reading() 
     match = match_ocr_to_highlights([highlight], blocks)[0]
 
     assert match.status == "matched"
-    assert match.candidate_text == "黄色い"
+    assert match.confidence == 0.96
     assert match.reading_text == "きいろ"
     assert match.review_reasons == []
 

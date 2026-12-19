@@ -56,3 +56,18 @@ python -m app.tools.highlight_overlay `
 ```
 
 The tool prints likely and uncertain region counts plus calibration warnings. It does not copy the source image into the project.
+
+## Local OCR repeatability check
+
+Use the local repeatability tool when one page image produces different extraction results. It processes the same private image repeatedly, hashes each complete extraction result, and can write a detailed local JSON report for comparing detected regions, OCR blocks, fallback results, and final matches.
+
+```powershell
+python -m app.tools.ocr_repeatability `
+  "C:\Users\your-name\Pictures\page.jpg" `
+  --runs 10 `
+  --report-path "C:\Users\your-name\Pictures\page-ocr-repeatability.json"
+```
+
+Keep the optional report outside the repository because it contains extracted page text and coordinates.
+
+Extraction confidence combines OCR character recognition with highlight containment. Containment is a bounded adjustment rather than a full multiplier, so a short word with a slightly oversized OCR box is not heavily penalized. Results whose OCR box substantially extends beyond the highlight are still marked for review.

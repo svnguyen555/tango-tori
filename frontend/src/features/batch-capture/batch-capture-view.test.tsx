@@ -127,6 +127,13 @@ const reviewBatchResult: BatchExtractionResponse = {
             confidence: 0.24,
             used_fallback_ocr: false,
             review_reasons: ["low-ocr-confidence"],
+            alternatives: [
+              {
+                text: "複雑",
+                confidence: 0.24,
+                source: "main-text",
+              },
+            ],
             sentence_context: {
               text: null,
               status: "not-found" as const,
@@ -341,7 +348,9 @@ describe("BatchCaptureView", () => {
     const batchResultsHeading = await screen.findByRole("heading", {
       name: "Batch extraction report",
     });
-    expect(within(batchResultsHeading.closest("section")!).getByText("経験")).toBeVisible();
+    const batchResultsSection = batchResultsHeading.closest("section")!;
+    expect(within(batchResultsSection).getByText("経験")).toBeVisible();
+    expect(within(batchResultsSection).queryByText(/Extraction confidence:/)).not.toBeInTheDocument();
     expect(screen.getByText("This page could not be processed. You can retry it later.")).toBeVisible();
   });
 
@@ -372,6 +381,13 @@ describe("BatchCaptureView", () => {
     if (!resultsSection) {
       throw new Error("Batch results section was not found.");
     }
+    expect(within(resultsSection).getByText("Highlight crop retry")).toBeVisible();
+    expect(
+      within(resultsSection).getByText(
+        "OCR was retried on this highlighted area. Check for nearby text or character corrections.",
+      ),
+    ).toBeVisible();
+    expect(within(resultsSection).queryByText(/Extraction confidence:/)).not.toBeInTheDocument();
     await user.click(within(resultsSection).getByRole("button", { name: "Edit 厭わずにも" }));
     const correctionInput = screen.getByRole("textbox", { name: "Correct extracted word" });
     await user.clear(correctionInput);
@@ -380,6 +396,26 @@ describe("BatchCaptureView", () => {
 
     expect(within(resultsSection).getByText("厭わずに")).toBeVisible();
     expect(within(resultsSection).getByText("Original OCR: 厭わずにも")).toBeVisible();
+  });
+
+  it("lets a user apply an uncertain OCR suggestion", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(reviewBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("review-page.jpg"));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+
+    expect(within(resultsSection).getByText("No word entered")).toBeVisible();
+    await user.click(within(resultsSection).getByRole("button", { name: "Use 複雑 (24%)" }));
+
+    expect(within(resultsSection).getByText("複雑")).toBeVisible();
+    expect(screen.getByText("2 extracted words")).toBeVisible();
   });
 
   it("updates a page report when a user removes a result and manually adds a word", async () => {
@@ -408,6 +444,7 @@ describe("BatchCaptureView", () => {
     expect(within(resultsSection).getByText("反射的")).toBeVisible();
     expect(screen.getByText("1 extracted word")).toBeVisible();
     expect(screen.getByText("Manually added")).toBeVisible();
+    expect(within(resultsSection).getByText("Manually entered")).toBeVisible();
   });
 
   it("labels sentence context as manually edited when a user corrects it", async () => {
