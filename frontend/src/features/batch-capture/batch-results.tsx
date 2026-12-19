@@ -256,6 +256,8 @@ function BatchResultsContent({
   const [sources, setSources] = useState<VocabularySource[]>([]);
   const [editingSourceRegionId, setEditingSourceRegionId] = useState<string | null>(null);
   const [savingSourceRegionId, setSavingSourceRegionId] = useState<string | null>(null);
+  const [batchSourceName, setBatchSourceName] = useState("");
+  const [isApplyingBatchSource, setIsApplyingBatchSource] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [dictionaryLookupQueueVersion, setDictionaryLookupQueueVersion] = useState(0);
@@ -336,6 +338,13 @@ function BatchResultsContent({
       failedImageCount: images.length - successfulImages.length,
     };
   }, [images]);
+  const normalizedBatchSourceQuery = batchSourceName
+    .normalize("NFKC")
+    .trim()
+    .toLocaleLowerCase("ja-JP");
+  const matchingBatchSources = sources.filter((source) =>
+    source.normalizedName.includes(normalizedBatchSourceQuery),
+  );
 
   function updateMatch(
     imageId: string,
@@ -567,6 +576,37 @@ function BatchResultsContent({
       );
     } finally {
       setSavingSourceRegionId(null);
+    }
+  }
+
+  async function applySourceToAll(): Promise<void> {
+    setSaveMessage(null);
+    setStorageError(null);
+    setIsApplyingBatchSource(true);
+    try {
+      const source = await saveSource(batchSourceName);
+      const updatedSources = await listSources();
+      setSources(updatedSources);
+      setImages((currentImages) =>
+        currentImages.map((image) => ({
+          ...image,
+          matches: image.matches.map((match) =>
+            match.reviewStatus === "dismissed"
+              ? match
+              : { ...match, sourceName: source.name },
+          ),
+        })),
+      );
+      setBatchSourceName(source.name);
+      setSaveMessage(`${source.name} was applied to all current vocabulary cards.`);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? error.message
+          : "Tango Tori could not apply this source to the current vocabulary cards.",
+      );
+    } finally {
+      setIsApplyingBatchSource(false);
     }
   }
 
@@ -1228,6 +1268,61 @@ function BatchResultsContent({
           );
         })}
       </ol>
+      {summary.extractedWordCount > 0 ? (
+        <section
+          aria-labelledby="batch-source-heading"
+          className="mt-6 rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4 sm:p-5"
+        >
+          <h3 id="batch-source-heading" className="text-lg font-bold text-[var(--ink)]">
+            Add source to all
+          </h3>
+          <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
+            Apply one reading source to every current card, including manually added words. You can still change an individual card afterward.
+          </p>
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <label className="min-w-0 flex-1">
+              <span className="sr-only">Source for all current vocabulary cards</span>
+              <input
+                aria-label="Source for all current vocabulary cards"
+                className="min-h-11 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 text-base text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                onChange={(event) => setBatchSourceName(event.target.value)}
+                placeholder="Enter a book or source title"
+                value={batchSourceName}
+              />
+            </label>
+            <button
+              className="min-h-11 rounded-xl bg-[var(--ink)] px-4 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)] disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={isApplyingBatchSource || !batchSourceName.trim()}
+              onClick={() => void applySourceToAll()}
+              type="button"
+            >
+              {isApplyingBatchSource ? "Applying source" : "Apply source to all"}
+            </button>
+          </div>
+          {matchingBatchSources.length > 0 ? (
+            <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--background)] p-2">
+              <p className="px-2 pb-2 text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
+                Saved sources
+              </p>
+              <ul className="space-y-1">
+                {matchingBatchSources.map((source) => (
+                  <li key={source.id}>
+                    <button
+                      aria-label={`Use saved source for all cards ${source.name}`}
+                      className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-semibold text-[var(--ink)] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                      disabled={isApplyingBatchSource}
+                      onClick={() => setBatchSourceName(source.name)}
+                      type="button"
+                    >
+                      {source.name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
     </section>
   );
 }

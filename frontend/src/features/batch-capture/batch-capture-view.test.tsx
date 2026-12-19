@@ -693,6 +693,12 @@ describe("BatchCaptureView", () => {
     }
 
     await user.type(
+      screen.getByRole("textbox", {
+        name: "Source for all current vocabulary cards",
+      }),
+      "練習帳",
+    );
+    await user.type(
       within(resultsSection).getByRole("textbox", { name: "Manually add a word for page-one.jpg" }),
       "手動語",
     );
@@ -724,6 +730,60 @@ describe("BatchCaptureView", () => {
         sources: [expect.objectContaining({ name: "練習帳" })],
       }),
     );
+  });
+
+  it("applies one source to all current extracted and manually added export cards", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    const exportHeading = screen.getByRole("heading", { name: "Export vocabulary batch" });
+    const exportSection = exportHeading.closest("section");
+    if (!exportSection) {
+      throw new Error("Export vocabulary batch section was not found.");
+    }
+
+    await user.type(
+      screen.getByRole("textbox", {
+        name: "Source for all current vocabulary cards",
+      }),
+      "練習帳",
+    );
+    await user.type(
+      within(resultsSection).getByRole("textbox", { name: "Manually add a word for page-one.jpg" }),
+      "手動語",
+    );
+    await user.click(within(resultsSection).getByRole("button", { name: "Add word" }));
+    const updatedResultsHeading = await screen.findByRole("heading", {
+      name: "Batch extraction report",
+    });
+    const updatedResultsSection = updatedResultsHeading.closest("section");
+    if (!updatedResultsSection) {
+      throw new Error("Updated batch results section was not found.");
+    }
+    const applySourceButton = screen.getByRole("button", { name: "Apply source to all" });
+    expect(applySourceButton).toBeEnabled();
+    await user.click(applySourceButton);
+
+    expect(
+      await screen.findByText("練習帳 was applied to all current vocabulary cards."),
+    ).toBeVisible();
+    const updatedExportHeading = screen.getByRole("heading", {
+      name: "Export vocabulary batch",
+    });
+    const updatedExportSection = updatedExportHeading.closest("section");
+    if (!updatedExportSection) {
+      throw new Error("Updated export vocabulary batch section was not found.");
+    }
+    expect(await within(updatedExportSection).findAllByText("Source: 練習帳")).toHaveLength(2);
+    expect(await listSources()).toEqual([expect.objectContaining({ name: "練習帳" })]);
+    expect(await listVocabulary()).toEqual([]);
   });
 
   it("keeps an existing library word in the current export batch while linking a new source", async () => {
@@ -783,5 +843,26 @@ describe("BatchCaptureView", () => {
     await user.click(savedSourceButton);
 
     expect(screen.getByRole("textbox", { name: /reading source/i })).toHaveValue("進撃の巨人");
+  });
+
+  it("shows saved-source buttons for the batch-wide source control", async () => {
+    const user = userEvent.setup();
+    await saveSource("進撃の巨人");
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Use saved source for all cards 進撃の巨人",
+      }),
+    );
+
+    expect(
+      screen.getByRole("textbox", {
+        name: "Source for all current vocabulary cards",
+      }),
+    ).toHaveValue("進撃の巨人");
   });
 });
