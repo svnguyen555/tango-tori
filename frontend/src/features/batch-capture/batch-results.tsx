@@ -2,7 +2,7 @@
 
 /** Shows editable extraction results inside each source page's existing report card. */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   BatchExtractionImageResult,
@@ -29,9 +29,12 @@ type ReviewStatus = "unreviewed" | "reviewed" | "dismissed";
 type DictionaryLookupState = {
   errorMessage: string | null;
   isLoading: boolean;
+  lookupExpression: string | null;
   response: DictionaryLookupResponse | null;
   selectedCandidateIndex: number | null;
 };
+
+const MAX_CONCURRENT_DICTIONARY_LOOKUPS = 3;
 
 type EditableRegionMatch = HighlightMatch & {
   id: string;
@@ -125,6 +128,7 @@ function toEditableImageResult(
         dictionaryLookup: {
           errorMessage: null,
           isLoading: false,
+          lookupExpression: null,
           response: null,
           selectedCandidateIndex: null,
         },
@@ -270,6 +274,8 @@ function BatchResultsContent({
   const [savingSourceRegionId, setSavingSourceRegionId] = useState<string | null>(null);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [dictionaryLookupQueueVersion, setDictionaryLookupQueueVersion] = useState(0);
+  const runningDictionaryLookupKeys = useRef(new Set<string>());
 
   useEffect(() => {
     void listSources()
@@ -282,6 +288,36 @@ function BatchResultsContent({
         );
       });
   }, []);
+
+  // This scheduler intentionally reacts to review-state revisions rather than the recreated lookup helper.
+  useEffect(() => {
+    const lookupTargets = images.flatMap((image) =>
+      image.matches
+        .filter((match) => {
+          const expression = match.editedText.trim();
+          return (
+            match.reviewStatus !== "dismissed" &&
+            expression.length > 0 &&
+            !match.dictionaryLookup.isLoading &&
+            match.dictionaryLookup.lookupExpression !== expression &&
+            !runningDictionaryLookupKeys.current.has(`${match.id}:${expression}`)
+          );
+        })
+        .map((match) => ({ expression: match.editedText.trim(), imageId: image.imageId, matchId: match.id })),
+    );
+    const availableLookupSlots =
+      MAX_CONCURRENT_DICTIONARY_LOOKUPS - runningDictionaryLookupKeys.current.size;
+
+    for (const target of lookupTargets.slice(0, Math.max(availableLookupSlots, 0))) {
+      const lookupKey = `${target.matchId}:${target.expression}`;
+      runningDictionaryLookupKeys.current.add(lookupKey);
+      void lookUpDictionary(target.imageId, target.matchId, target.expression).finally(() => {
+        runningDictionaryLookupKeys.current.delete(lookupKey);
+        setDictionaryLookupQueueVersion((currentVersion) => currentVersion + 1);
+      });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dictionaryLookupQueueVersion, images]);
 
   const summary = useMemo(() => {
     const successfulImages = images.filter(
@@ -331,6 +367,7 @@ function BatchResultsContent({
       dictionaryLookup: {
         errorMessage: null,
         isLoading: false,
+        lookupExpression: null,
         response: null,
         selectedCandidateIndex: null,
       },
@@ -381,6 +418,7 @@ function BatchResultsContent({
                   dictionaryLookup: {
                     errorMessage: null,
                     isLoading: false,
+                    lookupExpression: null,
                     response: null,
                     selectedCandidateIndex: null,
                   },
@@ -413,6 +451,7 @@ function BatchResultsContent({
       dictionaryLookup: {
         errorMessage: null,
         isLoading: true,
+        lookupExpression: reviewedExpression,
         response: null,
         selectedCandidateIndex: null,
       },
@@ -420,27 +459,40 @@ function BatchResultsContent({
 
     try {
       const response = await lookupDictionaryExpression(reviewedExpression);
+      if (!response) {
+        throw new Error("Tango Tori received an invalid dictionary response.");
+      }
       updateMatch(imageId, matchId, (match) => ({
         ...match,
-        dictionaryLookup: {
-          errorMessage: null,
-          isLoading: false,
-          response,
-          selectedCandidateIndex: response.status === "matched" ? 0 : null,
-        },
+        dictionaryLookup:
+          match.editedText.trim() === reviewedExpression &&
+          match.dictionaryLookup.lookupExpression === reviewedExpression
+            ? {
+                errorMessage: null,
+                isLoading: false,
+                lookupExpression: reviewedExpression,
+                response,
+                selectedCandidateIndex: response.status === "matched" ? 0 : null,
+              }
+            : match.dictionaryLookup,
       }));
     } catch (error) {
       updateMatch(imageId, matchId, (match) => ({
         ...match,
-        dictionaryLookup: {
-          errorMessage:
-            error instanceof Error
-              ? error.message
-              : "Tango Tori could not look up this word.",
-          isLoading: false,
-          response: null,
-          selectedCandidateIndex: null,
-        },
+        dictionaryLookup:
+          match.editedText.trim() === reviewedExpression &&
+          match.dictionaryLookup.lookupExpression === reviewedExpression
+            ? {
+                errorMessage:
+                  error instanceof Error
+                    ? error.message
+                    : "Tango Tori could not look up this word.",
+                isLoading: false,
+                lookupExpression: reviewedExpression,
+                response: null,
+                selectedCandidateIndex: null,
+              }
+            : match.dictionaryLookup,
       }));
     }
   }
@@ -762,9 +814,10 @@ function BatchResultsContent({
                                     ))}
                                   </ul>
                                 ) : null}
-                                {match.source === "extracted" &&
-                                !isDismissed ? (
-                                  <div className="mt-3 border-t border-[var(--line)] pt-3">
+                                {!isDismissed ? (
+                                  <>
+                                    {match.source === "extracted" ? (
+                                      <div className="mt-3 border-t border-[var(--line)] pt-3">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
                                         Sentence context
@@ -823,8 +876,9 @@ function BatchResultsContent({
                                         )}
                                       </ul>
                                     ) : null}
-                                    {!isDismissed ? (
-                                      <div className="mt-3 border-t border-[var(--line)] pt-3">
+                                      </div>
+                                    ) : null}
+                                    <div className="mt-3 border-t border-[var(--line)] pt-3">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                           <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
                                             Dictionary
@@ -949,9 +1003,8 @@ function BatchResultsContent({
                                             }
                                           </p>
                                         ) : null}
-                                      </div>
-                                    ) : null}
-                                  </div>
+                                    </div>
+                                  </>
                                 ) : null}
                               </div>
                               <div className="flex flex-wrap gap-2">
@@ -966,26 +1019,6 @@ function BatchResultsContent({
                                       type="button"
                                     >
                                       Save
-                                    </button>
-                                    <button
-                                      aria-label="Cancel word correction"
-                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                      onClick={() => {
-                                        updateMatch(
-                                          imageResult.imageId,
-                                          match.id,
-                                          (currentMatch) => ({
-                                            ...currentMatch,
-                                            editedText:
-                                              currentMatch.originalOcrText ??
-                                              "",
-                                          }),
-                                        );
-                                        setEditingRegionId(null);
-                                      }}
-                                      type="button"
-                                    >
-                                      Cancel
                                     </button>
                                   </>
                                 ) : isDismissed ? (
@@ -1056,26 +1089,6 @@ function BatchResultsContent({
                                         Edit context
                                       </button>
                                     ) : null}
-                                    <button
-                                      aria-label={`Look up dictionary entry for ${match.editedText || "extracted word"}`}
-                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)] disabled:cursor-wait disabled:opacity-60"
-                                      disabled={
-                                        match.dictionaryLookup.isLoading ||
-                                        !match.editedText.trim()
-                                      }
-                                      onClick={() =>
-                                        void lookUpDictionary(
-                                          imageResult.imageId,
-                                          match.id,
-                                          match.editedText,
-                                        )
-                                      }
-                                      type="button"
-                                    >
-                                      {match.dictionaryLookup.isLoading
-                                        ? "Looking up"
-                                        : "Look up dictionary"}
-                                    </button>
                                     <button
                                       aria-label={`Edit ${match.editedText || "extracted word"}`}
                                       className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"

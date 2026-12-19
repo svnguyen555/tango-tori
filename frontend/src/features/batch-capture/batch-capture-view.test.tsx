@@ -169,6 +169,11 @@ beforeEach(() => {
   scrollIntoView.mockReset();
   extractBatchImagesSequentially.mockReset();
   lookupDictionaryExpression.mockReset();
+  lookupDictionaryExpression.mockResolvedValue({
+    source_expression: "",
+    status: "not-found",
+    candidates: [],
+  });
   createObjectUrl.mockImplementation((file) => `blob:${(file as File).name}`);
 
   Object.defineProperty(URL, "createObjectURL", {
@@ -496,18 +501,66 @@ describe("BatchCaptureView", () => {
     if (!resultsSection) {
       throw new Error("Batch results section was not found.");
     }
-    await user.click(
-      within(resultsSection).getByRole("button", {
-        name: "Look up dictionary entry for 始まらない",
-      }),
-    );
-
     expect(await screen.findByText("Dictionary match")).toBeVisible();
     expect(screen.getByText(/Dictionary form:/)).toHaveTextContent("始まる");
     expect(screen.getByText("Reading: はじまる")).toBeVisible();
     expect(screen.getByText("Definition: to begin; to start")).toBeVisible();
     expect(screen.getByText("始まらない")).toBeVisible();
     expect(lookupDictionaryExpression).toHaveBeenCalledWith("始まらない");
+    expect(
+      within(resultsSection).queryByRole("button", {
+        name: "Look up dictionary entry for 始まらない",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("automatically enriches manually added and corrected words", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    lookupDictionaryExpression.mockImplementation(async (expression: string) => ({
+      source_expression: expression,
+      status: "matched" as const,
+      candidates: [
+        {
+          entry_id: `entry-${expression}`,
+          source_expression: expression,
+          headword: expression,
+          reading: `${expression}-reading`,
+          definitions: [`${expression}-definition`],
+          parts_of_speech: ["noun"],
+          match_kind: "exact" as const,
+        },
+      ],
+    }));
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+
+    await screen.findByText("Definition: 経験-definition");
+    await user.type(
+      within(resultsSection).getByRole("textbox", {
+        name: "Manually add a word for page-one.jpg",
+      }),
+      "手動語",
+    );
+    await user.click(within(resultsSection).getByRole("button", { name: "Add word" }));
+    await waitFor(() => expect(lookupDictionaryExpression).toHaveBeenCalledWith("手動語"));
+    expect(await screen.findByText("Definition: 手動語-definition")).toBeVisible();
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Edit 経験" }));
+    const correctionInput = screen.getByRole("textbox", { name: "Correct extracted word" });
+    await user.clear(correctionInput);
+    await user.type(correctionInput, "経験値");
+    await user.click(screen.getByRole("button", { name: "Save corrected word" }));
+
+    expect(await screen.findByText("Definition: 経験値-definition")).toBeVisible();
+    expect(lookupDictionaryExpression).toHaveBeenCalledWith("手動語");
+    expect(lookupDictionaryExpression).toHaveBeenCalledWith("経験値");
   });
 
   it("adds a newly accepted word with its per-card source to the current export batch", async () => {
@@ -538,7 +591,6 @@ describe("BatchCaptureView", () => {
       throw new Error("Batch results section was not found.");
     }
 
-    await user.click(within(resultsSection).getByRole("button", { name: "Look up dictionary entry for 経験" }));
     await screen.findByText("Dictionary match");
     await user.click(within(resultsSection).getByRole("button", { name: "Set source for 経験" }));
     const sourceInput = screen.getByRole("textbox", { name: /reading source/i });
@@ -568,7 +620,39 @@ describe("BatchCaptureView", () => {
   it("lets a user save accepted card changes after dictionary enrichment", async () => {
     const user = userEvent.setup();
     extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
-    lookupDictionaryExpression.mockResolvedValue({
+    let resolveLookup: ((response: {
+      source_expression: string;
+      status: "matched";
+      candidates: {
+        entry_id: string;
+        source_expression: string;
+        headword: string;
+        reading: string;
+        definitions: string[];
+        parts_of_speech: string[];
+        match_kind: "exact";
+      }[];
+    }) => void) | undefined;
+    lookupDictionaryExpression.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLookup = resolve;
+        }),
+    );
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+
+    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
+    expect(await screen.findByText("経験 was added to this export batch.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save changes to 経験" })).toHaveTextContent("Reviewed");
+
+    resolveLookup?.({
       source_expression: "経験",
       status: "matched",
       candidates: [
@@ -583,20 +667,6 @@ describe("BatchCaptureView", () => {
         },
       ],
     });
-    render(<BatchCaptureView />);
-    await user.upload(getFileInput(), createImageFile("page-one.jpg"));
-    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
-    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
-    const resultsSection = resultsHeading.closest("section");
-    if (!resultsSection) {
-      throw new Error("Batch results section was not found.");
-    }
-
-    await user.click(within(resultsSection).getByRole("button", { name: "Accept 経験" }));
-    expect(await screen.findByText("経験 was added to this export batch.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save changes to 経験" })).toHaveTextContent("Reviewed");
-
-    await user.click(within(resultsSection).getByRole("button", { name: "Look up dictionary entry for 経験" }));
 
     expect(await screen.findByText("You have unsaved changes.")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Save changes to 経験" }));
