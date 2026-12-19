@@ -50,7 +50,7 @@ def create_anki_package_download(request: AnkiPackageRequest) -> Response | JSON
     encoded_file_name = quote("tango-tori-vocabulary.apkg")
     return Response(
         content=package,
-        media_type="application/x-colpkg",
+        media_type="application/x-apkg",
         headers={
             "Content-Disposition": (
                 'attachment; filename="tango-tori-vocabulary.apkg"; '

@@ -27,7 +27,7 @@ def test_anki_package_download_returns_a_valid_apkg_attachment() -> None:
         )
 
     assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/x-colpkg")
+    assert response.headers["content-type"].startswith("application/x-apkg")
     assert "attachment" in response.headers["content-disposition"]
     with ZipFile(BytesIO(response.content)) as archive:
         assert "collection.anki2" in archive.namelist()

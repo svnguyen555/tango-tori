@@ -47,3 +47,13 @@ These guidelines define product and architecture boundaries. Also follow:
 - Explain new files, dependencies, and meaningful tradeoffs before implementing a feature.
 - Prefer focused, reviewable changes and descriptive commit messages.
 - Treat changes to the shared conventions as deliberate project decisions and update the relevant guide when a new recurring pattern is adopted.
+
+## Secret-file protection
+
+- Do not read, search, print, modify, or request contents of `.env`, `.env.*`,
+  credential files, private keys, token files, or secret-manager exports.
+- Treat environment-variable values as secrets unless the user explicitly provides
+  a specific non-sensitive value in chat and asks to use it.
+- When configuration diagnosis is needed, inspect only `.env.example` and ask the
+  user to confirm variable names or whether values are configured; never inspect
+  local `.env` values.

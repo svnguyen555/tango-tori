@@ -70,7 +70,7 @@ export async function downloadAnkiPackage(input: {
     throw new Error("Tango Tori could not create this Anki package.");
   }
 
-  const packageBlob = await response.blob();
+  const packageBlob = new Blob([await response.arrayBuffer()], { type: "application/x-apkg" });
   if (packageBlob.size === 0) {
     throw new Error("Tango Tori received an empty Anki package.");
   }
