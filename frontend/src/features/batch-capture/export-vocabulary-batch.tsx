@@ -313,12 +313,6 @@ export function ExportVocabularyBatch({ items }: ExportVocabularyBatchProps) {
                         {missingRequiredFieldLabels(item).join(", ")}.
                       </p>
                     ) : null}
-                    {missingOptionalFieldLabels(item).length > 0 ? (
-                      <p className="mt-3 text-sm font-semibold text-[var(--accent-dark)]">
-                        Optional details missing:{" "}
-                        {missingOptionalFieldLabels(item).join(" and ")}.
-                      </p>
-                    ) : null}
                   </div>
                 </div>
               </li>

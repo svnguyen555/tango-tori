@@ -154,10 +154,12 @@ function reviewReasonLabel(reviewReason: string): string {
 }
 
 function sentenceContextStatusLabel(
-  status: EditableRegionMatch["sentenceContextStatus"],
+  status: Exclude<EditableRegionMatch["sentenceContextStatus"], "high-confidence">,
 ): string {
-  const labels: Record<EditableRegionMatch["sentenceContextStatus"], string> = {
-    "high-confidence": "Context: high confidence",
+  const labels: Record<
+    Exclude<EditableRegionMatch["sentenceContextStatus"], "high-confidence">,
+    string
+  > = {
     "needs-review": "Context: needs review",
     "possibly-incomplete": "Context: possibly incomplete",
     "not-found": "Context: not found",
@@ -167,11 +169,8 @@ function sentenceContextStatusLabel(
 }
 
 function sentenceContextStatusClass(
-  status: EditableRegionMatch["sentenceContextStatus"],
+  status: Exclude<EditableRegionMatch["sentenceContextStatus"], "high-confidence">,
 ): string {
-  if (status === "high-confidence") {
-    return "bg-[var(--sage-soft)] text-[var(--sage-dark)]";
-  }
   if (status === "not-found") {
     return "bg-[var(--error-soft)] text-[var(--error)]";
   }
@@ -179,11 +178,8 @@ function sentenceContextStatusClass(
 }
 
 function dictionaryStatusLabel(
-  status: DictionaryLookupResponse["status"],
+  status: Exclude<DictionaryLookupResponse["status"], "matched">,
 ): string {
-  if (status === "matched") {
-    return "Dictionary match";
-  }
   if (status === "needs-review") {
     return "Choose a dictionary match";
   }
@@ -837,34 +833,6 @@ function BatchResultsContent({
                                     ))}
                                   </ul>
                                 ) : null}
-                                {match.alternatives && match.alternatives.length > 0 && !isDismissed ? (
-                                  <div className="mt-3 border-t border-[var(--line)] pt-3">
-                                    <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
-                                      OCR suggestions
-                                    </p>
-                                    <div className="mt-2 flex flex-wrap gap-2">
-                                      {match.alternatives.map((candidate) => (
-                                        <button
-                                          className="min-h-11 rounded-xl border border-[var(--line-strong)] bg-white px-3 text-sm font-semibold text-[var(--ink)] hover:bg-[var(--accent-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                          key={`${candidate.text}-${candidate.source}`}
-                                          onClick={() =>
-                                            updateMatch(
-                                              imageResult.imageId,
-                                              match.id,
-                                              (currentMatch) => ({
-                                                ...currentMatch,
-                                                editedText: candidate.text,
-                                              }),
-                                            )
-                                          }
-                                          type="button"
-                                        >
-                                          Use {candidate.text} ({Math.round(candidate.confidence * 100)}%)
-                                        </button>
-                                      ))}
-                                    </div>
-                                  </div>
-                                ) : null}
                                 {!isDismissed ? (
                                   <>
                                     {match.source === "extracted" ? (
@@ -873,13 +841,15 @@ function BatchResultsContent({
                                       <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
                                         Sentence context
                                       </p>
-                                      <span
-                                        className={`rounded-full px-2.5 py-1 text-xs font-bold ${sentenceContextStatusClass(match.sentenceContextStatus)}`}
-                                      >
-                                        {sentenceContextStatusLabel(
-                                          match.sentenceContextStatus,
-                                        )}
-                                      </span>
+                                      {match.sentenceContextStatus !== "high-confidence" ? (
+                                        <span
+                                          className={`rounded-full px-2.5 py-1 text-xs font-bold ${sentenceContextStatusClass(match.sentenceContextStatus)}`}
+                                        >
+                                          {sentenceContextStatusLabel(
+                                            match.sentenceContextStatus,
+                                          )}
+                                        </span>
+                                      ) : null}
                                     </div>
                                     {isEditingContext ? (
                                       <label className="mt-2 block">
@@ -935,18 +905,19 @@ function BatchResultsContent({
                                             Dictionary
                                           </p>
                                           {match.dictionaryLookup.isLoading ? (
-                                            <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]">
+                                            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]">
+                                              <span
+                                                aria-hidden="true"
+                                                className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
+                                              />
                                               Looking up
                                             </span>
                                           ) : match.dictionaryLookup
-                                              .response ? (
+                                              .response &&
+                                            match.dictionaryLookup.response.status !==
+                                              "matched" ? (
                                             <span
-                                              className={
-                                                match.dictionaryLookup.response
-                                                  .status === "matched"
-                                                  ? "rounded-full bg-[var(--sage-soft)] px-2.5 py-1 text-xs font-bold text-[var(--sage-dark)]"
-                                                  : "rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]"
-                                              }
+                                              className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-bold text-[var(--accent-dark)]"
                                             >
                                               {dictionaryStatusLabel(
                                                 match.dictionaryLookup.response

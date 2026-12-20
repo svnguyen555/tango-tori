@@ -17,11 +17,11 @@ vi.mock("@/lib/anki-export-api", () => ({ downloadAnkiPackage: vi.fn() }));
 
 const exportItem = {
   id: "vocabulary-1",
-  expression: "経験",
-  sentence: "経験を積んだ。",
-  reading: "けいけん",
+  expression: "çµŒé¨“",
+  sentence: "çµŒé¨“ã‚’ç©ã‚“ã ã€‚",
+  reading: "ã‘ã„ã‘ã‚“",
   definition: "experience",
-  sourceName: "進撃の巨人",
+  sourceName: "é€²æ’ƒã®å·¨äºº",
 };
 
 afterEach(async () => {
@@ -53,7 +53,7 @@ describe("ExportVocabularyBatch", () => {
     await user.click(screen.getByRole("button", { name: "Download Anki package (.apkg)" }));
 
     expect(await screen.findByText(/Export service is unavailable/)).toBeVisible();
-    expect(screen.getByText("経験")).toBeVisible();
+    expect(screen.getByText("çµŒé¨“")).toBeVisible();
     expect(await listAnkiDecks()).toEqual([]);
   });
 
@@ -62,7 +62,7 @@ describe("ExportVocabularyBatch", () => {
     render(<ExportVocabularyBatch items={[incompleteItem]} />);
 
     expect(screen.getByRole("alert")).toHaveTextContent("Complete required card details before exporting");
-    expect(screen.getByRole("alert")).toHaveTextContent("経験 needs definition.");
+    expect(screen.getByRole("alert")).toHaveTextContent("çµŒé¨“ needs definition.");
     expect(screen.getByText("Missing required details: definition.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Download Anki package (.apkg)" })).toBeDisabled();
   });
@@ -72,15 +72,16 @@ describe("ExportVocabularyBatch", () => {
     const incompleteOptionalItem = { ...exportItem, sentence: "", sourceName: null };
     const { rerender } = render(<ExportVocabularyBatch items={[incompleteOptionalItem]} />);
 
-    expect(screen.getByRole("status")).toHaveTextContent("Optional card details missing");
-    expect(screen.getByRole("status")).toHaveTextContent("経験 has no example sentence or source.");
-    expect(screen.getByText("Optional details missing: example sentence and source.")).toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Card details missing");
+    expect(screen.getByRole("status")).toHaveTextContent("çµŒé¨“ has no example sentence or source.");
+    expect(
+      screen.queryByText("Optional details missing: example sentence and source."),
+    ).not.toBeInTheDocument();
     await user.type(screen.getByRole("combobox", { name: /anki deck name/i }), "Reading");
     expect(screen.getByRole("button", { name: "Download Anki package (.apkg)" })).toBeEnabled();
 
     rerender(<ExportVocabularyBatch items={[exportItem]} />);
 
-    expect(screen.queryByText("Optional card details missing")).not.toBeInTheDocument();
-    expect(screen.queryByText("Optional details missing: example sentence and source.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Card details missing")).not.toBeInTheDocument();
   });
 });

@@ -398,7 +398,7 @@ describe("BatchCaptureView", () => {
     expect(within(resultsSection).getByText("Original OCR: 厭わずにも")).toBeVisible();
   });
 
-  it("lets a user apply an uncertain OCR suggestion", async () => {
+  it("does not show OCR suggestions for uncertain extracted text", async () => {
     const user = userEvent.setup();
     extractBatchImagesSequentially.mockResolvedValue(reviewBatchResult);
     render(<BatchCaptureView />);
@@ -412,10 +412,10 @@ describe("BatchCaptureView", () => {
     }
 
     expect(within(resultsSection).getByText("No word entered")).toBeVisible();
-    await user.click(within(resultsSection).getByRole("button", { name: "Use 複雑 (24%)" }));
-
-    expect(within(resultsSection).getByText("複雑")).toBeVisible();
-    expect(screen.getByText("2 extracted words")).toBeVisible();
+    expect(within(resultsSection).queryByText("OCR suggestions")).not.toBeInTheDocument();
+    expect(
+      within(resultsSection).queryByRole("button", { name: "Use 複雑 (24%)" }),
+    ).not.toBeInTheDocument();
   });
 
   it("updates a page report when a user removes a result and manually adds a word", async () => {
@@ -541,7 +541,9 @@ describe("BatchCaptureView", () => {
     if (!resultsSection) {
       throw new Error("Batch results section was not found.");
     }
-    expect(await within(resultsSection).findByText("Dictionary match")).toBeVisible();
+    expect(await within(resultsSection).findByText(/Dictionary form:/)).toBeVisible();
+    expect(within(resultsSection).queryByText("Dictionary match")).not.toBeInTheDocument();
+    expect(within(resultsSection).queryByText("Context: high confidence")).not.toBeInTheDocument();
     expect(within(resultsSection).getByText(/Dictionary form:/)).toHaveTextContent("始まる");
     expect(within(resultsSection).getByText("Reading: はじまる")).toBeVisible();
     expect(within(resultsSection).getByText("Definition: to begin; to start")).toBeVisible();
@@ -640,7 +642,8 @@ describe("BatchCaptureView", () => {
       throw new Error("Batch results section was not found.");
     }
 
-    await screen.findByText("Dictionary match");
+    await screen.findByText("Definition: experience");
+    expect(within(resultsSection).queryByText("Dictionary match")).not.toBeInTheDocument();
     await user.click(within(resultsSection).getByRole("button", { name: "Set source for 経験" }));
     const sourceInput = screen.getByRole("textbox", { name: /reading source/i });
     expect(sourceInput).toHaveAttribute("placeholder", "Enter a book or source title here");
@@ -694,6 +697,10 @@ describe("BatchCaptureView", () => {
     if (!resultsSection) {
       throw new Error("Batch results section was not found.");
     }
+
+    const lookingUpBadge = await within(resultsSection).findByText("Looking up");
+    expect(lookingUpBadge).toHaveClass("inline-flex");
+    expect(lookingUpBadge.querySelector("[aria-hidden='true']")).toHaveClass("animate-spin");
 
     resolveLookup?.({
       source_expression: "経験",
