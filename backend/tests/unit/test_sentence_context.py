@@ -23,6 +23,23 @@ def _block(block_id: str, text: str, x: int, y: int = 0) -> OcrTextBlock:
     )
 
 
+def _small_block(block_id: str, text: str, x: int, y: int) -> OcrTextBlock:
+    box = BoundingBox(x, y, 15, 50)
+    return OcrTextBlock(
+        id=block_id,
+        text=text,
+        confidence=0.98,
+        bounding_box=box,
+        polygon=(
+            OcrPoint(x, y),
+            OcrPoint(x + 15, y),
+            OcrPoint(x + 15, y + 50),
+            OcrPoint(x, y + 50),
+        ),
+        orientation="vertical",
+    )
+
+
 def _match(text: str, block: OcrTextBlock, status: str = "matched") -> HighlightTextMatch:
     region = DetectedHighlightRegion(
         id="region-1",
@@ -72,3 +89,37 @@ def test_context_marks_uncertain_word_match_for_review() -> None:
 
     assert context.status == "needs-review"
     assert context.review_reasons == ["The source word or OCR confidence needs review."]
+
+
+def test_context_excludes_overlapping_small_kana_furigana_block() -> None:
+    main_block = _block("main", "「うち、民宿なんよ。", 100)
+    furigana_block = _small_block("furigana", "みんしゅく", 115, 25)
+
+    context = extract_sentence_contexts(
+        [furigana_block, main_block],
+        [_match("民宿", main_block)],
+    )[0]
+
+    assert context.text == "「うち、民宿なんよ。"
+    assert "みんしゅく" not in (context.text or "")
+
+
+def test_context_uses_matched_block_when_same_word_appears_elsewhere() -> None:
+    unrelated_block = _block("unrelated", "彼は民宿を出た。", 300)
+    matched_block = _block("matched", "彼女は民宿に泊まった。", 100)
+
+    context = extract_sentence_contexts(
+        [unrelated_block, matched_block],
+        [_match("民宿", matched_block)],
+    )[0]
+
+    assert context.text == "彼女は民宿に泊まった。"
+
+
+def test_context_does_not_use_fallback_only_ocr_as_sentence_context() -> None:
+    fallback_block = _block("fallback-region-1-1", "厭わずに", 100)
+
+    context = extract_sentence_contexts([fallback_block], [_match("厭わず", fallback_block)])[0]
+
+    assert context.text is None
+    assert context.status == "not-found"
