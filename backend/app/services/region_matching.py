@@ -21,6 +21,7 @@ ReviewReason = Literal[
 @dataclass(frozen=True)
 class RegionMatchingConfig:
     minimum_overlap: float = 0.2
+    minimum_confirmed_unit_overlap: float = 0.75
     confident_overlap: float = 0.45
     confident_text_score: float = 0.75
     maximum_text_outside_highlight: float = 0.5
@@ -142,6 +143,46 @@ def _matched_units(
                     )
                 )
     return sorted(matches, key=_reading_order_key)
+
+
+def _confirmed_unit_matches(
+    unit_matches: list[_UnitMatch],
+    minimum_confirmed_unit_overlap: float,
+) -> list[_UnitMatch]:
+    """Keep only OCR units sufficiently contained by the detected highlight."""
+    return [
+        unit_match
+        for unit_match in unit_matches
+        if unit_match.overlap_ratio >= minimum_confirmed_unit_overlap
+    ]
+
+
+def _has_unconfirmed_trailing_unit(
+    unit_matches: list[_UnitMatch],
+    confirmed_unit_matches: list[_UnitMatch],
+) -> bool:
+    """Return whether confirmed text stops before another overlapping unit in its OCR block."""
+    confirmed_unit_ids = {unit_match.unit.id for unit_match in confirmed_unit_matches}
+    matches_by_block: dict[str, list[_UnitMatch]] = {}
+    for unit_match in unit_matches:
+        matches_by_block.setdefault(unit_match.block.id, []).append(unit_match)
+
+    for block_matches in matches_by_block.values():
+        ordered_matches = sorted(block_matches, key=_reading_order_key)
+        confirmed_indexes = [
+            index
+            for index, unit_match in enumerate(ordered_matches)
+            if unit_match.unit.id in confirmed_unit_ids
+        ]
+        if not confirmed_indexes:
+            continue
+        final_confirmed_index = max(confirmed_indexes)
+        if any(
+            unit_match.unit.id not in confirmed_unit_ids and len(unit_match.unit.text.strip()) > 1
+            for unit_match in ordered_matches[final_confirmed_index + 1 :]
+        ):
+            return True
+    return False
 
 
 def _boxes_touch_or_overlap(first: BoundingBox, second: BoundingBox) -> bool:
@@ -375,9 +416,22 @@ def match_ocr_to_highlights(
             unit_matches,
             matching_config.confident_text_score,
         )
+        confirmed_unit_matches = _confirmed_unit_matches(
+            unit_matches,
+            matching_config.minimum_confirmed_unit_overlap,
+        )
+        confirmed_candidates = _group_candidates(
+            confirmed_unit_matches,
+            matching_config.confident_text_score,
+        )
+        confirmed_main_candidate = _combine_main_candidates(confirmed_candidates)
+        confirmed_fallback_candidate = _best_non_main_candidate(confirmed_candidates)
         main_candidate = _combine_main_candidates(candidates)
         fallback_candidate = _best_non_main_candidate(candidates)
-        primary_candidate = main_candidate or fallback_candidate
+        confirmed_primary_candidate = confirmed_main_candidate or (
+            confirmed_fallback_candidate if main_candidate is None else None
+        )
+        primary_candidate = confirmed_primary_candidate or main_candidate or fallback_candidate
         review_reasons: list[ReviewReason] = []
 
         if not candidates:
@@ -395,12 +449,20 @@ def match_ocr_to_highlights(
             or primary_candidate.overlap_ratio < matching_config.confident_overlap
         ):
             review_reasons.append("low-ocr-confidence")
+        if candidates and confirmed_primary_candidate is None:
+            review_reasons.append("text-extends-beyond-highlight")
+        has_unconfirmed_trailing_unit = _has_unconfirmed_trailing_unit(
+            unit_matches,
+            confirmed_unit_matches,
+        )
+        if has_unconfirmed_trailing_unit:
+            review_reasons.append("text-extends-beyond-highlight")
         if (
-            primary_candidate is not None
+            confirmed_primary_candidate is not None
             and 1 - primary_candidate.overlap_ratio > matching_config.maximum_text_outside_highlight
         ):
             review_reasons.append("text-extends-beyond-highlight")
-        has_confident_primary = primary_candidate is not None and not any(
+        has_confident_primary = confirmed_primary_candidate is not None and not any(
             reason in review_reasons
             for reason in (
                 "low-ocr-confidence",
@@ -408,7 +470,7 @@ def match_ocr_to_highlights(
                 "possible-furigana-only",
             )
         )
-        candidate_text = primary_candidate.text if has_confident_primary else None
+        candidate_text = confirmed_primary_candidate.text if has_confident_primary else None
         possible_reading_candidate = max(
             (candidate for candidate in candidates if candidate.source == "possible-reading"),
             key=lambda candidate: candidate.confidence,
@@ -434,7 +496,21 @@ def match_ocr_to_highlights(
             for candidate in candidates
             if candidate.source != "main-text" and candidate is not reading_candidate
         ]
-        if primary_candidate is not None and candidate_text is None:
+        if primary_candidate is not None:
+            alternatives.extend(
+                candidate
+                for candidate in candidates
+                if candidate.source == "main-text" and candidate != primary_candidate
+            )
+        elif candidates:
+            alternatives.extend(
+                candidate for candidate in candidates if candidate.source == "main-text"
+            )
+        if (
+            primary_candidate is not None
+            and candidate_text is None
+            and not has_unconfirmed_trailing_unit
+        ):
             alternatives = [
                 primary_candidate,
                 *[candidate for candidate in alternatives if candidate != primary_candidate],

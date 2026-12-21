@@ -49,7 +49,10 @@ def test_extraction_sends_complete_page_to_ocr_and_matches_text() -> None:
     result = extract_highlighted_text(
         encoded_image.tobytes(),
         provider,
-        matching_config=RegionMatchingConfig(maximum_text_outside_highlight=1),
+        matching_config=RegionMatchingConfig(
+            minimum_confirmed_unit_overlap=0,
+            maximum_text_outside_highlight=1,
+        ),
     )
 
     assert provider.received_shape == (240, 320, 3)
@@ -253,7 +256,10 @@ def test_extraction_uses_contrast_normalized_tight_crop_before_expanding() -> No
     result = extract_highlighted_text(
         encoded_image.tobytes(),
         provider,
-        matching_config=RegionMatchingConfig(maximum_text_outside_highlight=1),
+        matching_config=RegionMatchingConfig(
+            minimum_confirmed_unit_overlap=0,
+            maximum_text_outside_highlight=1,
+        ),
     )
 
     assert provider.call_count == 3

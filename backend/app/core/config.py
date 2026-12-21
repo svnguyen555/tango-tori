@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     ocr_language: str = "japan"
     ocr_device: str = "cpu"
     ocr_minimum_match_overlap: float = 0.2
+    ocr_minimum_confirmed_unit_overlap: float = 0.75
     ocr_confident_match_overlap: float = 0.45
     ocr_confident_text_score: float = 0.75
     ocr_maximum_text_outside_highlight: float = 0.5

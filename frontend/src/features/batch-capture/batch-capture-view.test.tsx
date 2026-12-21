@@ -109,13 +109,13 @@ const reviewBatchResult: BatchExtractionResponse = {
         region_matches: [
           {
             status: "matched",
-            candidate_text: "厭わずにも",
+            candidate_text: "厭わず",
             reading_text: "いと",
             confidence: 0.987,
             used_fallback_ocr: true,
             review_reasons: [],
             sentence_context: {
-              text: "彼女は厭わずにも進んだ。",
+              text: "彼女は厭わず進んだ。",
               status: "needs-review" as const,
               review_reasons: ["The source word or OCR confidence needs review."],
             },
@@ -388,14 +388,14 @@ describe("BatchCaptureView", () => {
       ),
     ).toBeVisible();
     expect(within(resultsSection).queryByText(/Extraction confidence:/)).not.toBeInTheDocument();
-    await user.click(within(resultsSection).getByRole("button", { name: "Edit 厭わずにも" }));
+    await user.click(within(resultsSection).getByRole("button", { name: "Edit 厭わず" }));
     const correctionInput = screen.getByRole("textbox", { name: "Correct extracted word" });
     await user.clear(correctionInput);
     await user.type(correctionInput, "厭わずに");
     await user.click(screen.getByRole("button", { name: "Save corrected word" }));
 
     expect(within(resultsSection).getByText("厭わずに")).toBeVisible();
-    expect(within(resultsSection).getByText("Original OCR: 厭わずにも")).toBeVisible();
+    expect(within(resultsSection).getByText("Original OCR: 厭わず")).toBeVisible();
   });
 
   it("does not show OCR suggestions for uncertain extracted text", async () => {
@@ -430,7 +430,7 @@ describe("BatchCaptureView", () => {
     if (!resultsSection) {
       throw new Error("Batch results section was not found.");
     }
-    await user.click(within(resultsSection).getByRole("button", { name: "Remove 厭わずにも" }));
+    await user.click(within(resultsSection).getByRole("button", { name: "Remove 厭わず" }));
 
     expect(within(resultsSection).getByText("Dismissed region")).toBeVisible();
     expect(screen.getByText("0 extracted words")).toBeVisible();
@@ -460,7 +460,7 @@ describe("BatchCaptureView", () => {
       throw new Error("Batch results section was not found.");
     }
     await user.click(
-      within(resultsSection).getByRole("button", { name: "Edit context for 厭わずにも" }),
+      within(resultsSection).getByRole("button", { name: "Edit context for 厭わず" }),
     );
     const contextInput = screen.getByRole("textbox", { name: "Correct sentence context" });
     await user.clear(contextInput);
@@ -468,7 +468,7 @@ describe("BatchCaptureView", () => {
     await user.click(screen.getByRole("button", { name: "Save corrected sentence context" }));
 
     expect(within(resultsSection).getByText("彼女は厭わずに進んだ。")).toBeVisible();
-    expect(within(resultsSection).getByText("Original context: 彼女は厭わずにも進んだ。")).toBeVisible();
+    expect(within(resultsSection).getByText("Original context: 彼女は厭わず進んだ。")).toBeVisible();
     expect(within(resultsSection).getByText("Context: manually edited")).toBeVisible();
   });
 

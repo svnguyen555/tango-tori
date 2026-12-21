@@ -143,6 +143,7 @@ def extract_batch_text(
             highlight_detection_config(settings),
             RegionMatchingConfig(
                 minimum_overlap=settings.ocr_minimum_match_overlap,
+                minimum_confirmed_unit_overlap=settings.ocr_minimum_confirmed_unit_overlap,
                 confident_overlap=settings.ocr_confident_match_overlap,
                 confident_text_score=settings.ocr_confident_text_score,
                 maximum_text_outside_highlight=settings.ocr_maximum_text_outside_highlight,
