@@ -895,19 +895,10 @@ function BatchResultsContent({
                                 {match.source === "manual" && !isDismissed ? (
                                   <p className="mt-1 text-sm text-[var(--muted)]">Manually entered</p>
                                 ) : null}
-                                {match.source === "extracted" &&
-                                match.used_fallback_ocr &&
-                                !isDismissed ? (
-                                  <div className="mt-2 rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-sm text-[var(--ink)]">
-                                    <p className="font-semibold">Highlight crop retry</p>
-                                    <p className="mt-1 text-[var(--muted)]">
-                                      OCR was retried on this highlighted area. Check for nearby text
-                                      or character corrections.
-                                    </p>
-                                  </div>
-                                ) : null}
                                 {match.sourceName.trim() ? (
-                                  <p className="mt-2 text-sm text-[var(--muted)]">Source: {match.sourceName.trim()}</p>
+                                  <p className="mt-2 text-sm text-[var(--muted)]">
+                                    Word source: {match.sourceName.trim()}
+                                  </p>
                                 ) : null}
                                 {match.reading_text ? (
                                   <p className="mt-1 text-sm text-[var(--muted)]">
@@ -969,14 +960,6 @@ function BatchResultsContent({
                                           "No sentence context was found."}
                                       </p>
                                     )}
-                                    {match.originalSentenceContext &&
-                                    match.originalSentenceContext !==
-                                      match.editedSentenceContext ? (
-                                      <p className="mt-2 text-sm text-[var(--muted)]">
-                                        Original context:{" "}
-                                        {match.originalSentenceContext}
-                                      </p>
-                                    ) : null}
                                     {match.sentenceContextReviewReasons.length >
                                     0 ? (
                                       <ul className="mt-2 space-y-1 text-sm leading-6 text-[var(--accent-dark)]">
@@ -1193,6 +1176,16 @@ function BatchResultsContent({
                                   </button>
                                 ) : (
                                   <>
+                                    <button
+                                      aria-label={`Edit word ${match.editedText || "word"}`}
+                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] transition-colors hover:bg-[var(--line)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                      onClick={() =>
+                                        setEditingRegionId(match.id)
+                                      }
+                                      type="button"
+                                    >
+                                      Edit Word
+                                    </button>
                                     {isEditingContext ? (
                                       <>
                                         <button
@@ -1229,39 +1222,31 @@ function BatchResultsContent({
                                           Cancel context
                                         </button>
                                       </>
-                                    ) : match.source === "extracted" ? (
+                                    ) : (
                                       <button
-                                        aria-label={`Edit context for ${match.editedText || "extracted word"}`}
-                                        className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                        aria-label={`Edit sentence for ${match.editedText || "word"}`}
+                                        className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] transition-colors hover:bg-[var(--line)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                                         onClick={() =>
                                           setEditingContextRegionId(match.id)
                                         }
                                         type="button"
                                       >
-                                        Edit context
+                                        Edit Sentence
                                       </button>
-                                    ) : null}
+                                    )}
                                     <button
-                                      aria-label={`Edit ${match.editedText || "extracted word"}`}
-                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
-                                      onClick={() =>
-                                        setEditingRegionId(match.id)
-                                      }
-                                      type="button"
-                                    >
-                                      Edit
-                                    </button>
-                                    <button
-                                      aria-label={`Set source for ${match.editedText || "extracted word"}`}
-                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                                      aria-label={`Set word source for ${match.editedText || "word"}`}
+                                      className="min-h-11 rounded-xl border border-[var(--line-strong)] px-3 text-sm font-bold text-[var(--ink)] transition-colors hover:bg-[var(--line)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                                       onClick={() => setEditingSourceRegionId(match.id)}
                                       type="button"
                                     >
-                                      {match.sourceName.trim() ? "Source" : "Add source"}
+                                      {match.sourceName.trim()
+                                        ? "Set Word Source"
+                                        : "Add Word Source"}
                                     </button>
                                     <button
                                       aria-label={`Remove ${match.editedText || "highlighted region"}`}
-                                      className="min-h-11 rounded-xl border border-[var(--error-line)] px-3 text-sm font-bold text-[var(--error)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+                                      className="min-h-11 rounded-xl border border-[var(--error-line)] px-3 text-sm font-bold text-[var(--error)] transition-colors hover:bg-[var(--error-soft)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
                                       onClick={() =>
                                         updateMatch(
                                           imageResult.imageId,
@@ -1283,9 +1268,11 @@ function BatchResultsContent({
                             {isEditingSource && !isDismissed ? (
                               <div className="mt-3 rounded-xl border border-[var(--line)] bg-white p-3">
                                 <label className="block">
-                                  <span className="text-sm font-bold text-[var(--ink)]">Reading source (optional)</span>
+                                  <span className="text-sm font-bold text-[var(--ink)]">
+                                    Word source (optional)
+                                  </span>
                                   <span className="mt-1 block text-sm leading-6 text-[var(--muted)]">
-                                    Choose a saved source or enter a new book title for this word.
+                                    Choose a saved word source or enter a new book title for this word.
                                   </span>
                                   <input
                                     autoFocus
@@ -1296,20 +1283,20 @@ function BatchResultsContent({
                                         sourceName: event.target.value,
                                       }))
                                     }
-                                    placeholder="Enter a book or source title here"
+                                    placeholder="Enter a book or word source title here"
                                     value={match.sourceName}
                                   />
                                 </label>
                                 {matchingSources.length > 0 ? (
                                   <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--background)] p-2">
                                     <p className="px-2 pb-2 text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
-                                      Saved sources
+                                      Saved word sources
                                     </p>
                                     <ul className="space-y-1">
                                       {matchingSources.map((source) => (
                                         <li key={source.id}>
                                           <button
-                                            aria-label={`Use saved source ${source.name}`}
+                                            aria-label={`Use saved word source ${source.name}`}
                                             className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-semibold text-[var(--ink)] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                                             disabled={isSavingSource}
                                             onClick={() =>
@@ -1334,7 +1321,7 @@ function BatchResultsContent({
                                     onClick={() => void saveSourceForMatch(imageResult.imageId, match.id)}
                                     type="button"
                                   >
-                                    {isSavingSource ? "Saving source" : "Save source"}
+                                    {isSavingSource ? "Saving word source" : "Save Word Source"}
                                   </button>
                                   {match.sourceName.trim() ? (
                                     <button
@@ -1348,7 +1335,7 @@ function BatchResultsContent({
                                       }
                                       type="button"
                                     >
-                                      Clear source
+                                      Clear Word Source
                                     </button>
                                   ) : null}
                                   <button
@@ -1418,19 +1405,19 @@ function BatchResultsContent({
           className="mt-6 rounded-2xl border border-[var(--line)] bg-[var(--paper)] p-4 sm:p-5"
         >
           <h3 id="batch-source-heading" className="text-lg font-bold text-[var(--ink)]">
-            Add source to all
+            Add Word Source to All
           </h3>
           <p className="mt-1 text-sm leading-6 text-[var(--muted)]">
-            Apply one reading source to every current card, including manually added words. You can still change an individual card afterward.
+            Apply one word source to every current card, including manually added words. You can still change an individual card afterward.
           </p>
           <div className="mt-3 flex flex-col gap-2 sm:flex-row">
             <label className="min-w-0 flex-1">
-              <span className="sr-only">Source for all current vocabulary cards</span>
+              <span className="sr-only">Word source for all current vocabulary cards</span>
               <input
-                aria-label="Source for all current vocabulary cards"
+                aria-label="Word source for all current vocabulary cards"
                 className="min-h-11 w-full rounded-xl border border-[var(--line-strong)] bg-white px-3 text-base text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                 onChange={(event) => setBatchSourceName(event.target.value)}
-                placeholder="Enter a book or source title"
+                placeholder="Enter a book or word source title"
                 value={batchSourceName}
               />
             </label>
@@ -1440,19 +1427,21 @@ function BatchResultsContent({
               onClick={() => void applySourceToAll()}
               type="button"
             >
-              {isApplyingBatchSource ? "Applying source" : "Apply source to all"}
+              {isApplyingBatchSource
+                ? "Applying word source"
+                : "Apply Word Source to All"}
             </button>
           </div>
           {matchingBatchSources.length > 0 ? (
             <div className="mt-3 rounded-xl border border-[var(--line)] bg-[var(--background)] p-2">
               <p className="px-2 pb-2 text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
-                Saved sources
+                Saved word sources
               </p>
               <ul className="space-y-1">
                 {matchingBatchSources.map((source) => (
                   <li key={source.id}>
                     <button
-                      aria-label={`Use saved source for all cards ${source.name}`}
+                      aria-label={`Use saved word source for all cards ${source.name}`}
                       className="min-h-11 w-full rounded-lg px-3 text-left text-sm font-semibold text-[var(--ink)] transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
                       disabled={isApplyingBatchSource}
                       onClick={() => setBatchSourceName(source.name)}

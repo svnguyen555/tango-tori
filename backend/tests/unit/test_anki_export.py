@@ -76,6 +76,7 @@ def test_anki_card_template_centers_the_front_and_supports_night_mode() -> None:
     assert "{{#SentenceTranslation}}" in CARD_TEMPLATES[0]["afmt"]
     assert "Example translation:" in CARD_TEMPLATES[0]["afmt"]
     assert "Example source:" in CARD_TEMPLATES[0]["afmt"]
+    assert "Word source:" in CARD_TEMPLATES[0]["afmt"]
     assert "{{SentenceSource}}" in CARD_TEMPLATES[0]["afmt"]
     assert ".sentence-translation {" in CARD_CSS
     assert ".example-label" in CARD_CSS

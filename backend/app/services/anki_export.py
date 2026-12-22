@@ -40,7 +40,7 @@ CARD_TEMPLATES = [
             "{{/SentenceTranslation}}"
             '{{#SentenceSource}}<div class="sentence-source">Example source: {{SentenceSource}}'
             "</div>{{/SentenceSource}}{{#Source}}"
-            '<div class="source">Source: {{Source}}</div>{{/Source}}'
+            '<div class="source">Word source: {{Source}}</div>{{/Source}}'
         ),
     }
 ]

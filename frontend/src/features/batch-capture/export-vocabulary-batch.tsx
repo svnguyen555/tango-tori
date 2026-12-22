@@ -46,7 +46,7 @@ function missingRequiredFieldLabels(item: ExportVocabularyBatchItem): string[] {
 function missingOptionalFieldLabels(item: ExportVocabularyBatchItem): string[] {
   const labels: string[] = [];
   if (!item.sentence.trim()) labels.push("example sentence");
-  if (!item.sourceName?.trim()) labels.push("source");
+  if (!item.sourceName?.trim()) labels.push("word source");
   return labels;
 }
 
@@ -292,9 +292,7 @@ export function ExportVocabularyBatch({ items }: ExportVocabularyBatchProps) {
                       {item.expression}
                     </h3>
                     {item.reading ? (
-                      <p className="mt-1 text-sm text-[var(--muted)]">
-                        {item.reading}
-                      </p>
+                      <p className="mt-1 text-sm text-[var(--muted)]">{item.reading}</p>
                     ) : null}
                     {item.definition ? (
                       <p className="mt-1 text-sm leading-6 text-[var(--ink)]">
@@ -313,12 +311,12 @@ export function ExportVocabularyBatch({ items }: ExportVocabularyBatchProps) {
                     ) : null}
                     {item.sentenceSource ? (
                       <p className="mt-2 text-xs font-semibold text-[var(--muted)]">
-                        Example: {item.sentenceSource}
+                        Example source: {item.sentenceSource}
                       </p>
                     ) : null}
                     {item.sourceName ? (
                       <p className="mt-3 text-xs font-semibold text-[var(--muted)]">
-                        Source: {item.sourceName}
+                        Word source: {item.sourceName}
                       </p>
                     ) : null}
                     {missingRequiredFieldLabels(item).length > 0 ? (

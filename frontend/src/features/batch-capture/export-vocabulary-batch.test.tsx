@@ -67,15 +67,15 @@ describe("ExportVocabularyBatch", () => {
     expect(screen.getByRole("button", { name: "Download Anki package (.apkg)" })).toBeDisabled();
   });
 
-  it("warns about optional sentence and source details without blocking export", async () => {
+  it("warns about optional sentence and word-source details without blocking export", async () => {
     const user = userEvent.setup();
     const incompleteOptionalItem = { ...exportItem, sentence: "", sourceName: null };
     const { rerender } = render(<ExportVocabularyBatch items={[incompleteOptionalItem]} />);
 
     expect(screen.getByRole("status")).toHaveTextContent("Card details missing");
-    expect(screen.getByRole("status")).toHaveTextContent("çµŒé¨“ has no example sentence or source.");
+    expect(screen.getByRole("status")).toHaveTextContent("çµŒé¨“ has no example sentence or word source.");
     expect(
-      screen.queryByText("Optional details missing: example sentence and source."),
+      screen.queryByText("Optional details missing: example sentence and word source."),
     ).not.toBeInTheDocument();
     await user.type(screen.getByRole("combobox", { name: /anki deck name/i }), "Reading");
     expect(screen.getByRole("button", { name: "Download Anki package (.apkg)" })).toBeEnabled();
