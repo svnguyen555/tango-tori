@@ -15,6 +15,7 @@ from app.services.anki_export import (
     AnkiPackageError,
     _sentence_field,
     create_anki_package,
+    validate_export_cards,
 )
 
 
@@ -28,6 +29,8 @@ def test_create_anki_package_generates_a_valid_package_for_unique_cards() -> Non
                 reading="けいけん",
                 definition="experience",
                 source="進撃の巨人",
+                sentence_translation="I gained experience.",
+                sentence_source="Tatoeba",
             )
         ],
     )
@@ -70,8 +73,28 @@ def test_anki_card_template_centers_the_front_and_supports_night_mode() -> None:
     assert 'class="front"' in CARD_TEMPLATES[0]["qfmt"]
     assert ".front { text-align: center; }" in CARD_CSS
     assert ".nightMode .sentence" in CARD_CSS
+    assert "{{#SentenceTranslation}}" in CARD_TEMPLATES[0]["afmt"]
+    assert "Example translation:" in CARD_TEMPLATES[0]["afmt"]
+    assert "Example source:" in CARD_TEMPLATES[0]["afmt"]
+    assert "{{SentenceSource}}" in CARD_TEMPLATES[0]["afmt"]
+    assert ".sentence-translation {" in CARD_CSS
+    assert ".example-label" in CARD_CSS
+    assert ".nightMode .sentence-translation" in CARD_CSS
     assert ".card {\n  background:" not in CARD_CSS
     assert ".nightMode.card { background:" not in CARD_CSS
+
+
+def test_validate_export_cards_normalizes_the_legacy_tatoeba_source_label() -> None:
+    card = AnkiExportCard(
+        expression="経験",
+        sentence="経験を積んだ。",
+        reading="けいけん",
+        definition="experience",
+        source=None,
+        sentence_source="JMdict example sentence (Tatoeba)",
+    )
+
+    assert validate_export_cards([card])[0].sentence_source == "Tatoeba"
 
 
 def test_sentence_field_highlights_the_first_escaped_expression_match() -> None:

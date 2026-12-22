@@ -7,6 +7,8 @@ export type SavedVocabulary = {
   normalizedExpression: string;
   expression: string;
   sentence: string;
+  sentenceTranslation: string | null;
+  sentenceSource: string | null;
   reading: string | null;
   definition: string | null;
   createdAt: string;
@@ -47,6 +49,8 @@ export type AnkiExportRecord = {
 export type SaveVocabularyInput = {
   expression: string;
   sentence: string;
+  sentenceTranslation?: string | null;
+  sentenceSource?: string | null;
   reading: string | null;
   definition: string | null;
   sourceName: string | null;
@@ -76,6 +80,13 @@ class TangoToriDatabase extends Dexie {
       vocabularySources: "[vocabularyId+sourceId],vocabularyId,sourceId",
     });
     this.version(2).stores({
+      vocabulary: "id,&normalizedExpression,createdAt",
+      sources: "id,&normalizedName,name,createdAt",
+      vocabularySources: "[vocabularyId+sourceId],vocabularyId,sourceId",
+      ankiDecks: "id,&normalizedName,lastUsedAt,createdAt",
+      ankiExports: "id,deckId,exportedAt,*vocabularyIds",
+    });
+    this.version(3).stores({
       vocabulary: "id,&normalizedExpression,createdAt",
       sources: "id,&normalizedName,name,createdAt",
       vocabularySources: "[vocabularyId+sourceId],vocabularyId,sourceId",
@@ -157,6 +168,8 @@ export async function saveVocabulary(input: SaveVocabularyInput): Promise<SaveVo
         normalizedExpression,
         expression,
         sentence: input.sentence.trim(),
+        sentenceTranslation: optionalText(input.sentenceTranslation ?? null),
+        sentenceSource: optionalText(input.sentenceSource ?? null),
         reading: optionalText(input.reading),
         definition: optionalText(input.definition),
         createdAt: new Date().toISOString(),
@@ -208,6 +221,8 @@ export async function updateVocabulary(input: UpdateVocabularyInput): Promise<Sa
         normalizedExpression,
         expression,
         sentence: input.sentence.trim(),
+        sentenceTranslation: optionalText(input.sentenceTranslation ?? null),
+        sentenceSource: optionalText(input.sentenceSource ?? null),
         reading: optionalText(input.reading),
         definition: optionalText(input.definition),
       };

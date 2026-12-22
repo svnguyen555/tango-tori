@@ -31,6 +31,8 @@ def create_anki_package_download(request: AnkiPackageRequest) -> Response | JSON
                 AnkiExportCard(
                     expression=card.expression,
                     sentence=card.sentence,
+                    sentence_translation=card.sentence_translation,
+                    sentence_source=card.sentence_source,
                     reading=card.reading,
                     definition=card.definition,
                     source=card.source,

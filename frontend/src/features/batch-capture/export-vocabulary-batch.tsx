@@ -21,6 +21,8 @@ export type ExportVocabularyBatchItem = {
   reading: string | null;
   definition: string | null;
   sourceName: string | null;
+  sentenceTranslation?: string;
+  sentenceSource?: string | null;
 };
 
 type ExportVocabularyBatchProps = {
@@ -52,6 +54,8 @@ function toAnkiExportCard(item: ExportVocabularyBatchItem): AnkiExportCard {
   return {
     expression: item.expression,
     sentence: item.sentence,
+    sentence_translation: item.sentenceTranslation ?? "",
+    sentence_source: item.sentenceSource ?? null,
     reading: item.reading ?? "",
     definition: item.definition ?? "",
     source: item.sourceName,
@@ -300,6 +304,16 @@ export function ExportVocabularyBatch({ items }: ExportVocabularyBatchProps) {
                     {item.sentence ? (
                       <p className="mt-2 border-l-2 border-[var(--accent)] pl-3 text-sm leading-6 text-[var(--ink)]">
                         {item.sentence}
+                      </p>
+                    ) : null}
+                    {item.sentenceTranslation ? (
+                      <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                        {item.sentenceTranslation}
+                      </p>
+                    ) : null}
+                    {item.sentenceSource ? (
+                      <p className="mt-2 text-xs font-semibold text-[var(--muted)]">
+                        Example: {item.sentenceSource}
                       </p>
                     ) : null}
                     {item.sourceName ? (

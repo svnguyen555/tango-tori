@@ -29,13 +29,28 @@ describe("downloadAnkiPackage", () => {
 
     const result = await downloadAnkiPackage({
       deckName: "Reading",
-      cards: [{ expression: "経験", sentence: "経験を積んだ。", reading: "けいけん", definition: "experience", source: null }],
+      cards: [
+        {
+          expression: "経験",
+          sentence: "経験を積んだ。",
+          sentence_translation: "I gained experience.",
+          sentence_source: "Tatoeba",
+          reading: "けいけん",
+          definition: "experience",
+          source: null,
+        },
+      ],
       now: new Date(2026, 11, 18, 14, 35),
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
       "http://localhost:8000/api/v1/anki-packages",
       expect.objectContaining({ method: "POST", body: expect.stringContaining('"deck_name":"Reading"') }),
+    );
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({
+        body: expect.stringContaining('"sentence_translation":"I gained experience."'),
+      }),
     );
     expect(result.fileName).toBe("Tango Tori Reading 2026-12-18 14-35.apkg");
     expect(createObjectUrl).toHaveBeenCalledWith(

@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     ocr_fallback_target_short_side_pixels: int = 640
     ocr_fallback_maximum_scale: float = 3.0
     jmdict_path: str | None = None
+    jmdict_example_path: str | None = None
 
 
 @lru_cache

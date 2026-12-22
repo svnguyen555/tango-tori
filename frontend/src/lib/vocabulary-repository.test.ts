@@ -25,6 +25,8 @@ describe("saveVocabulary", () => {
     const firstSave = await saveVocabulary({
       expression: "巨人",
       sentence: "巨人が現れた。",
+      sentenceTranslation: "A giant appeared.",
+      sentenceSource: "Tatoeba",
       reading: "きょじん",
       definition: "giant",
       sourceName: "進撃の巨人",
@@ -46,6 +48,8 @@ describe("saveVocabulary", () => {
       expect.objectContaining({
         expression: "巨人",
         sentence: "巨人が現れた。",
+        sentenceTranslation: "A giant appeared.",
+        sentenceSource: "Tatoeba",
         reading: "きょじん",
         definition: "giant",
         sources: [expect.objectContaining({ name: "進撃の巨人" }), expect.objectContaining({ name: "日本の歴史" })],
@@ -89,6 +93,8 @@ describe("saveVocabulary", () => {
       vocabularyId: vocabulary.id,
       expression: "経験",
       sentence: "新しい経験を積んだ。",
+      sentenceTranslation: "I gained new experience.",
+      sentenceSource: "Tatoeba",
       reading: "けいけん",
       definition: "experience",
       sourceName: "日本語の本",
@@ -98,6 +104,8 @@ describe("saveVocabulary", () => {
       expect.objectContaining({
         expression: "経験",
         sentence: "新しい経験を積んだ。",
+        sentenceTranslation: "I gained new experience.",
+        sentenceSource: "Tatoeba",
         definition: "experience",
         sources: [
           expect.objectContaining({ name: "進撃の巨人" }),

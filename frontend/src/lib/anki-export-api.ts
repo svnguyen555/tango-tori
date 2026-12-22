@@ -6,6 +6,8 @@ export type AnkiExportCard = {
   reading: string;
   definition: string;
   source: string | null;
+  sentence_translation?: string;
+  sentence_source?: string | null;
 };
 
 type ApiErrorResponse = {

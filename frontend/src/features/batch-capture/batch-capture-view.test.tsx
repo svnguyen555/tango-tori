@@ -19,13 +19,15 @@ import type {
 
 import { BatchCaptureView } from "./batch-capture-view";
 
-const { extractBatchImagesSequentially, lookupDictionaryExpression } = vi.hoisted(() => ({
+const { extractBatchImagesSequentially, lookupDictionaryExpression, lookupExampleSentence } = vi.hoisted(() => ({
   extractBatchImagesSequentially: vi.fn(),
   lookupDictionaryExpression: vi.fn(),
+  lookupExampleSentence: vi.fn(),
 }));
 
 vi.mock("@/lib/batch-extraction-api", () => ({ extractBatchImagesSequentially }));
 vi.mock("@/lib/dictionary-api", () => ({ lookupDictionaryExpression }));
+vi.mock("@/lib/example-sentence-api", () => ({ lookupExampleSentence }));
 
 const createObjectUrl = vi.fn<(file: Blob) => string>();
 const revokeObjectUrl = vi.fn<(url: string) => void>();
@@ -470,6 +472,124 @@ describe("BatchCaptureView", () => {
     expect(within(resultsSection).getByText("彼女は厭わずに進んだ。")).toBeVisible();
     expect(within(resultsSection).getByText("Original context: 彼女は厭わず進んだ。")).toBeVisible();
     expect(within(resultsSection).getByText("Context: manually edited")).toBeVisible();
+  });
+
+  it("explains why an external example is unavailable without a dictionary match", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("no-dictionary-match.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    const exampleButton = await within(resultsSection).findByRole("button", {
+      name: "Use external example sentence for 経験",
+    });
+
+    expect(exampleButton).toBeDisabled();
+    expect(
+      within(resultsSection).getByText(
+        "A matching dictionary entry is required before using an external example.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("explains that an external example waits for dictionary lookup", async () => {
+    const user = userEvent.setup();
+    let resolveDictionaryLookup: ((response: unknown) => void) | undefined;
+    lookupDictionaryExpression.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDictionaryLookup = resolve;
+        }),
+    );
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("dictionary-loading.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    const exampleButton = await within(resultsSection).findByRole("button", {
+      name: "Use external example sentence for 経験",
+    });
+
+    expect(exampleButton).toBeDisabled();
+    expect(
+      within(resultsSection).getByText(
+        "Wait for dictionary lookup to finish before using an external example.",
+      ),
+    ).toBeVisible();
+
+    resolveDictionaryLookup?.({
+      source_expression: "経験",
+      status: "not-found",
+      candidates: [],
+    });
+  });
+
+  it("replaces context with a confirmed external example and includes its English translation", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.fn().mockReturnValue(false);
+    vi.stubGlobal("confirm", confirm);
+    extractBatchImagesSequentially.mockResolvedValue(successfulBatchResult);
+    lookupDictionaryExpression.mockResolvedValue({
+      source_expression: "経験",
+      status: "matched",
+      candidates: [
+        {
+          entry_id: "1000000",
+          source_expression: "経験",
+          headword: "経験",
+          reading: "けいけん",
+          definitions: ["experience"],
+          parts_of_speech: ["noun"],
+          match_kind: "exact",
+        },
+      ],
+    });
+    lookupExampleSentence.mockResolvedValue({
+      status: "found",
+      sentence: "経験を積んだ。",
+      translation: "I gained experience.",
+      source: "Tatoeba",
+    });
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), createImageFile("example-page.jpg"));
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    const exampleButton = await within(resultsSection).findByRole("button", {
+      name: "Use external example sentence for 経験",
+    });
+    await user.click(exampleButton);
+
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(lookupExampleSentence).not.toHaveBeenCalled();
+    expect(within(resultsSection).getByText("経験を積んだ。")).toBeVisible();
+
+    confirm.mockReturnValue(true);
+    await user.click(exampleButton);
+
+    expect(await within(resultsSection).findByText("English: I gained experience.")).toBeVisible();
+    expect(within(resultsSection).getByText("Example source: Tatoeba")).toBeVisible();
+    const exportHeading = screen.getByRole("heading", { name: "Export vocabulary batch" });
+    const exportSection = exportHeading.closest("section");
+    if (!exportSection) {
+      throw new Error("Export vocabulary batch section was not found.");
+    }
+    expect(await within(exportSection).findByText("I gained experience.")).toBeVisible();
   });
 
   it("shows a plain-form dictionary entry while preserving the reviewed source expression", async () => {

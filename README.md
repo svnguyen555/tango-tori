@@ -14,6 +14,7 @@ Mobile responsiveness is an ongoing product requirement: every browser-facing fe
 - **OCR:** PaddleOCR behind a replaceable local provider interface
 - **Planned browser persistence:** IndexedDB through Dexie.js
 - **Dictionary source:** Local JMdict data behind a provider abstraction
+- **Example sentences:** Optional local JMdict example data with Japanese-English pairs from Tatoeba
 - **Anki output:** Downloadable `.apkg` files for Anki Desktop and AnkiMobile
 
 ## Repository structure
@@ -139,6 +140,20 @@ pytest
 Tango Tori is intended to be local-first for vocabulary history. Accounts and a permanent centralized vocabulary database are outside the initial scope. Page photographs sent to the backend should be treated as temporary inputs and deleted after processing unless the user explicitly opts to retain them.
 
 Do not commit real page photographs, secrets, local databases, generated decks, or user data. The `project-context/` directory is also excluded from Git because it exists only as local implementation context.
+
+## Data sources and attribution
+
+- **JMdict** dictionary data is provided by the Electronic Dictionary Research
+  and Development Group (EDRDG) under the Creative Commons
+  Attribution-ShareAlike 4.0 International License.
+- Optional Japanese-English example sentence pairs are read locally from
+  `JMdict_e_examp` and identified in the interface and exported Anki cards as
+  **Example source: Tatoeba**.
+- Tango Tori does not commit, bundle, or redistribute JMdict or JMdict example
+  XML files. Each user configures local copies outside this repository.
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for source links,
+attribution details, and redistribution considerations.
 
 ## Current non-goals
 

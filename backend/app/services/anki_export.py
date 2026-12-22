@@ -11,10 +11,14 @@ import genanki
 
 ANKI_MODEL_ID = 1_702_145_901
 ANKI_DECK_ID_OFFSET = 1_000_000_000
+_LEGACY_EXAMPLE_SOURCE = "JMdict example sentence (Tatoeba)"
+_EXAMPLE_SOURCE = "Tatoeba"
 
 CARD_FIELDS = (
     "Expression",
     "Sentence",
+    "SentenceTranslation",
+    "SentenceSource",
     "Reading",
     "Definition",
     "Source",
@@ -29,7 +33,13 @@ CARD_TEMPLATES = [
         ),
         "afmt": (
             '{{FrontSide}}<hr id=answer><div class="reading">{{Reading}}</div>'
-            '<div class="definition">{{Definition}}</div>{{#Source}}'
+            '<div class="definition">{{Definition}}</div>{{#SentenceTranslation}}'
+            '<div class="sentence-translation"><span class="example-label">'
+            "Example translation:</span> "
+            "{{SentenceTranslation}}</div>"
+            "{{/SentenceTranslation}}"
+            '{{#SentenceSource}}<div class="sentence-source">Example source: {{SentenceSource}}'
+            "</div>{{/SentenceSource}}{{#Source}}"
             '<div class="source">Source: {{Source}}</div>{{/Source}}'
         ),
     }
@@ -50,6 +60,15 @@ CARD_CSS = """
 .sentence { color: #46564d; font-size: 18px; margin-top: 18px; }
 .reading { color: #315b3d; font-size: 20px; font-weight: 600; }
 .definition { margin-top: 14px; }
+.sentence-translation {
+  border-left: 3px solid #8cad92;
+  color: #46564d;
+  font-size: 16px;
+  margin-top: 18px;
+  padding-left: 12px;
+}
+.example-label { color: #315b3d; font-weight: 700; }
+.sentence-source { color: #46564d; font-size: 14px; margin-top: 8px; }
 .source { color: #46564d; font-size: 14px; margin-top: 20px; }
 .expression-highlight {
   background: #f4d36a;
@@ -58,8 +77,13 @@ CARD_CSS = """
   padding: 0 0.12em;
 }
 .nightMode.card { color: #f8f4e9; }
-.nightMode .sentence, .nightMode .reading, .nightMode .source { color: #e1e9df; }
+.nightMode .sentence,
+.nightMode .reading,
+.nightMode .sentence-translation,
+.nightMode .sentence-source,
+.nightMode .source { color: #e1e9df; }
 .nightMode .definition { color: #fffdf7; }
+.nightMode .example-label { color: #b7d6b9; }
 .nightMode .expression-highlight { background: #c79826; color: #1e2420; }
 """
 
@@ -77,11 +101,22 @@ class AnkiExportCard:
     reading: str
     definition: str
     source: str | None
+    sentence_translation: str = ""
+    sentence_source: str | None = None
 
 
 def normalize_expression(expression: str) -> str:
     """Normalize an expression for duplicate detection within an export."""
     return normalize("NFKC", expression).strip().casefold()
+
+
+def _normalized_sentence_source(source: str | None) -> str | None:
+    if source is None:
+        return None
+    normalized_source = source.strip()
+    if not normalized_source:
+        return None
+    return _EXAMPLE_SOURCE if normalized_source == _LEGACY_EXAMPLE_SOURCE else normalized_source
 
 
 def validate_export_cards(cards: list[AnkiExportCard]) -> list[AnkiExportCard]:
@@ -107,6 +142,8 @@ def validate_export_cards(cards: list[AnkiExportCard]) -> list[AnkiExportCard]:
             AnkiExportCard(
                 expression=expression,
                 sentence=card.sentence.strip(),
+                sentence_translation=card.sentence_translation.strip(),
+                sentence_source=_normalized_sentence_source(card.sentence_source),
                 reading=reading,
                 definition=definition,
                 source=card.source.strip() if card.source and card.source.strip() else None,
@@ -163,6 +200,8 @@ def create_anki_package(deck_name: str, cards: list[AnkiExportCard]) -> bytes:
                 fields=[
                     _html_field(card.expression),
                     _sentence_field(card.sentence, card.expression),
+                    _html_field(card.sentence_translation),
+                    _html_field(card.sentence_source or ""),
                     _html_field(card.reading),
                     _html_field(card.definition),
                     _html_field(card.source or ""),

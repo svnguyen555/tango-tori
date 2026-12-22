@@ -14,6 +14,7 @@ import {
   type DictionaryLookupCandidate,
   type DictionaryLookupResponse,
 } from "@/lib/dictionary-api";
+import { lookupExampleSentence } from "@/lib/example-sentence-api";
 import {
   listSources,
   saveSource,
@@ -44,6 +45,8 @@ type EditableRegionMatch = HighlightMatch & {
   source: "extracted" | "manual";
   originalSentenceContext: string | null;
   editedSentenceContext: string;
+  sentenceTranslation: string;
+  sentenceSource: string | null;
   sentenceContextStatus:
     | "high-confidence"
     | "needs-review"
@@ -51,6 +54,8 @@ type EditableRegionMatch = HighlightMatch & {
     | "not-found"
     | "manually-edited";
   sentenceContextReviewReasons: string[];
+  exampleSentenceError: string | null;
+  isLoadingExampleSentence: boolean;
   dictionaryLookup: DictionaryLookupState;
   sourceName: string;
   savedVocabularyId: string | null;
@@ -112,10 +117,14 @@ function toEditableImageResult(
         source: "extracted",
         originalSentenceContext: regionMatch.sentence_context?.text ?? null,
         editedSentenceContext: regionMatch.sentence_context?.text ?? "",
+        sentenceTranslation: "",
+        sentenceSource: null,
         sentenceContextStatus:
           regionMatch.sentence_context?.status ?? "not-found",
         sentenceContextReviewReasons:
           regionMatch.sentence_context?.review_reasons ?? [],
+        exampleSentenceError: null,
+        isLoadingExampleSentence: false,
         dictionaryLookup: {
           errorMessage: null,
           isLoading: false,
@@ -196,11 +205,33 @@ function selectedDictionaryCandidate(
   return response.candidates[selectedCandidateIndex] ?? null;
 }
 
+function externalExampleDisabledReason(
+  match: EditableRegionMatch,
+  dictionaryCandidate: DictionaryLookupCandidate | null,
+): string | null {
+  if (match.isLoadingExampleSentence) {
+    return "Loading an external example sentence.";
+  }
+  if (match.dictionaryLookup.isLoading) {
+    return "Wait for dictionary lookup to finish before using an external example.";
+  }
+  if (!dictionaryCandidate) {
+    return "A matching dictionary entry is required before using an external example.";
+  }
+  return null;
+}
+
+function exampleSourceLabel(source: string): string {
+  return source === "JMdict example sentence (Tatoeba)" ? "Tatoeba" : source;
+}
+
 function currentVocabularyValues(match: EditableRegionMatch) {
   const dictionaryCandidate = selectedDictionaryCandidate(match);
   return {
     expression: dictionaryCandidate?.headword ?? match.editedText.trim(),
     sentence: match.editedSentenceContext.trim(),
+    sentenceTranslation: match.sentenceTranslation.trim(),
+    sentenceSource: match.sentenceSource,
     reading: dictionaryCandidate?.reading ?? match.reading_text,
     definition: dictionaryCandidate?.definitions.join("; ") ?? null,
     sourceName: match.sourceName.trim() || null,
@@ -370,6 +401,8 @@ function BatchResultsContent({
       const saveInput = {
         expression: vocabularyValues.expression,
         sentence: vocabularyValues.sentence,
+        sentenceTranslation: vocabularyValues.sentenceTranslation,
+        sentenceSource: vocabularyValues.sentenceSource,
         reading: vocabularyValues.reading,
         definition: vocabularyValues.definition,
         sourceName: vocabularyValues.sourceName,
@@ -433,6 +466,56 @@ function BatchResultsContent({
     void saveVocabularyCard(imageId, updatedMatch);
   }
 
+  async function loadExternalExampleSentence(imageId: string, matchId: string) {
+    const image = images.find((currentImage) => currentImage.imageId === imageId);
+    const match = image?.matches.find((currentMatch) => currentMatch.id === matchId);
+    const dictionaryCandidate = match ? selectedDictionaryCandidate(match) : null;
+    if (!match || !dictionaryCandidate) {
+      return;
+    }
+    if (
+      (match.editedSentenceContext.trim() || match.sentenceTranslation.trim()) &&
+      !window.confirm(
+        "Replace the current sentence context and translation with an external example? You can still edit both before exporting.",
+      )
+    ) {
+      return;
+    }
+
+    updateMatch(imageId, matchId, (currentMatch) => ({
+      ...currentMatch,
+      exampleSentenceError: null,
+      isLoadingExampleSentence: true,
+    }));
+    try {
+      const response = await lookupExampleSentence(dictionaryCandidate.entry_id);
+      if (response.status !== "found" || !response.sentence || !response.translation || !response.source) {
+        throw new Error("No external example sentence was available for this dictionary entry.");
+      }
+      const updatedMatch: EditableRegionMatch = {
+        ...match,
+        editedSentenceContext: response.sentence,
+        sentenceTranslation: response.translation,
+        sentenceSource: response.source,
+        sentenceContextStatus: "manually-edited",
+        sentenceContextReviewReasons: [],
+        exampleSentenceError: null,
+        isLoadingExampleSentence: false,
+      };
+      updateMatch(imageId, matchId, () => updatedMatch);
+      void saveVocabularyCard(imageId, updatedMatch);
+    } catch (error) {
+      updateMatch(imageId, matchId, (currentMatch) => ({
+        ...currentMatch,
+        exampleSentenceError:
+          error instanceof Error
+            ? error.message
+            : "Tango Tori could not load an external example sentence.",
+        isLoadingExampleSentence: false,
+      }));
+    }
+  }
+
   function addManualWord(imageId: string) {
     const text = manualTextByImageId[imageId]?.trim();
     if (!text) {
@@ -460,8 +543,12 @@ function BatchResultsContent({
                   source: "manual",
                   originalSentenceContext: null,
                   editedSentenceContext: "",
+                  sentenceTranslation: "",
+                  sentenceSource: null,
                   sentenceContextStatus: "not-found",
                   sentenceContextReviewReasons: [],
+                  exampleSentenceError: null,
+                  isLoadingExampleSentence: false,
                   dictionaryLookup: {
                     errorMessage: null,
                     isLoading: false,
@@ -751,6 +838,10 @@ function BatchResultsContent({
                         const isDismissed = match.reviewStatus === "dismissed";
                         const dictionaryCandidate =
                           selectedDictionaryCandidate(match);
+                        const exampleDisabledReason = externalExampleDisabledReason(
+                          match,
+                          dictionaryCandidate,
+                        );
                         return (
                           <li
                             className={
@@ -835,8 +926,7 @@ function BatchResultsContent({
                                 ) : null}
                                 {!isDismissed ? (
                                   <>
-                                    {match.source === "extracted" ? (
-                                      <div className="mt-3 border-t border-[var(--line)] pt-3">
+                                    <div className="mt-3 border-t border-[var(--line)] pt-3">
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                       <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
                                         Sentence context
@@ -897,8 +987,48 @@ function BatchResultsContent({
                                         )}
                                       </ul>
                                     ) : null}
-                                      </div>
+                                    {match.sentenceTranslation ? (
+                                      <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                                        English: {match.sentenceTranslation}
+                                      </p>
                                     ) : null}
+                                    {match.sentenceSource ? (
+                                      <p className="mt-1 text-xs font-semibold text-[var(--muted)]">
+                                        Example source: {exampleSourceLabel(match.sentenceSource)}
+                                      </p>
+                                    ) : null}
+                                    {match.exampleSentenceError ? (
+                                      <p className="mt-2 text-sm leading-6 text-[var(--error)]" role="alert">
+                                        {match.exampleSentenceError}
+                                      </p>
+                                    ) : null}
+                                    <button
+                                      aria-label={`Use external example sentence for ${match.editedText || "this word"}`}
+                                      className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent-soft)] px-3 text-sm font-bold text-[var(--accent-dark)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)] disabled:cursor-not-allowed disabled:bg-[var(--accent-soft)] disabled:text-[var(--muted)] disabled:hover:bg-[var(--line)] disabled:hover:text-[var(--muted)]"
+                                      disabled={exampleDisabledReason !== null}
+                                      onClick={() =>
+                                        void loadExternalExampleSentence(imageResult.imageId, match.id)
+                                      }
+                                      type="button"
+                                    >
+                                      {match.isLoadingExampleSentence ? (
+                                        <>
+                                          <span
+                                            aria-hidden="true"
+                                            className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
+                                          />
+                                          Loading external example
+                                        </>
+                                      ) : (
+                                        "Use external example sentence"
+                                      )}
+                                    </button>
+                                    {exampleDisabledReason ? (
+                                      <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                                        {exampleDisabledReason}
+                                      </p>
+                                    ) : null}
+                                    </div>
                                     <div className="mt-3 border-t border-[var(--line)] pt-3">
                                         <div className="flex flex-wrap items-center justify-between gap-2">
                                           <p className="text-xs font-bold uppercase tracking-[0.1em] text-[var(--muted)]">
