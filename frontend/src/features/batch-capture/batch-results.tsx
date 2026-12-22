@@ -900,11 +900,6 @@ function BatchResultsContent({
                                     Word source: {match.sourceName.trim()}
                                   </p>
                                 ) : null}
-                                {match.reading_text ? (
-                                  <p className="mt-1 text-sm text-[var(--muted)]">
-                                    Possible reading: {match.reading_text}
-                                  </p>
-                                ) : null}
                                 {match.review_reasons.length > 0 &&
                                 !isDismissed ? (
                                   <ul className="mt-2 space-y-1 text-sm leading-6 text-[var(--accent-dark)]">

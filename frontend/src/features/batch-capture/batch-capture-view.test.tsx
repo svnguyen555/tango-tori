@@ -385,6 +385,7 @@ describe("BatchCaptureView", () => {
     }
     expect(within(resultsSection).queryByText("Highlight crop retry")).not.toBeInTheDocument();
     expect(within(resultsSection).queryByText(/Extraction confidence:/)).not.toBeInTheDocument();
+    expect(within(resultsSection).queryByText(/Possible reading:/)).not.toBeInTheDocument();
     await user.click(within(resultsSection).getByRole("button", { name: "Edit word 厭わず" }));
     const correctionInput = screen.getByRole("textbox", { name: "Correct extracted word" });
     await user.clear(correctionInput);
