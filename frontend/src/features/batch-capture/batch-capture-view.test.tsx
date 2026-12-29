@@ -13,19 +13,32 @@ import {
   saveVocabulary,
 } from "@/lib/vocabulary-repository";
 import type {
+  BatchExtractionImageResult,
   BatchExtractionProgress,
   BatchExtractionResponse,
 } from "@/lib/batch-extraction-api";
 
 import { BatchCaptureView } from "./batch-capture-view";
 
-const { extractBatchImagesSequentially, lookupDictionaryExpression, lookupExampleSentence } = vi.hoisted(() => ({
+const {
+  extractBatchImage,
+  extractBatchImagesSequentially,
+  summarizeBatchExtractionResults,
+  lookupDictionaryExpression,
+  lookupExampleSentence,
+} = vi.hoisted(() => ({
   extractBatchImagesSequentially: vi.fn(),
+  extractBatchImage: vi.fn(),
+  summarizeBatchExtractionResults: vi.fn(),
   lookupDictionaryExpression: vi.fn(),
   lookupExampleSentence: vi.fn(),
 }));
 
-vi.mock("@/lib/batch-extraction-api", () => ({ extractBatchImagesSequentially }));
+vi.mock("@/lib/batch-extraction-api", () => ({
+  extractBatchImage,
+  extractBatchImagesSequentially,
+  summarizeBatchExtractionResults,
+}));
 vi.mock("@/lib/dictionary-api", () => ({ lookupDictionaryExpression }));
 vi.mock("@/lib/example-sentence-api", () => ({ lookupExampleSentence }));
 
@@ -177,6 +190,18 @@ beforeEach(() => {
   revokeObjectUrl.mockReset();
   scrollIntoView.mockReset();
   extractBatchImagesSequentially.mockReset();
+  extractBatchImage.mockReset();
+  summarizeBatchExtractionResults.mockReset();
+  summarizeBatchExtractionResults.mockImplementation((images: BatchExtractionImageResult[]) => ({
+    image_count: images.length,
+    completed_image_count: images.filter((image) => image.status === "completed").length,
+    needs_review_image_count: images.filter((image) => image.status === "needs-review").length,
+    failed_image_count: images.filter((image) => image.status === "failed").length,
+    detected_region_count: 0,
+    extracted_word_count: 0,
+    uncertain_region_count: 0,
+    unmatched_region_count: 0,
+  }));
   lookupDictionaryExpression.mockReset();
   lookupDictionaryExpression.mockResolvedValue({
     source_expression: "",
@@ -369,6 +394,111 @@ describe("BatchCaptureView", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Tango Tori could not reach the local processing service.",
     );
+  });
+
+  it("retries only a failed page and preserves completed page results", async () => {
+    const user = userEvent.setup();
+    const retriedImageResult: BatchExtractionResponse["images"][number] = {
+      image_id: "second-image",
+      file_name: "page-two.jpg",
+      order: 2,
+      status: "completed",
+      extraction: {
+        detected_region_count: 1,
+        matched_region_count: 1,
+        uncertain_region_count: 0,
+        unmatched_region_count: 0,
+        region_matches: [
+          {
+            status: "matched",
+            candidate_text: "再試行",
+            reading_text: null,
+            confidence: 0.95,
+            used_fallback_ocr: false,
+            review_reasons: [],
+          },
+        ],
+        warnings: [],
+      },
+    };
+    extractBatchImagesSequentially.mockImplementation(
+      async (images: Array<{ id: string; file: File }>) => ({
+        ...successfulBatchResult,
+        images: successfulBatchResult.images.map((image, index) => ({
+          ...image,
+          file_name: images[index].file.name,
+          image_id: images[index].id,
+        })),
+      }),
+    );
+    extractBatchImage.mockImplementation(async (image: { id: string; file: File }, order: number) => ({
+      ...retriedImageResult,
+      image_id: image.id,
+      file_name: image.file.name,
+      order,
+    }));
+    render(<BatchCaptureView />);
+    const firstFile = createImageFile("page-one.jpg");
+    const secondFile = createImageFile("page-two.jpg");
+    await user.upload(getFileInput(), [firstFile, secondFile]);
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    const resultsHeading = await screen.findByRole("heading", { name: "Batch extraction report" });
+    const resultsSection = resultsHeading.closest("section");
+    if (!resultsSection) {
+      throw new Error("Batch results section was not found.");
+    }
+    await user.click(
+      within(resultsSection).getByRole("button", { name: "Retry processing page-two.jpg" }),
+    );
+
+    await waitFor(() => expect(extractBatchImage).toHaveBeenCalledTimes(1));
+    expect(extractBatchImage).toHaveBeenCalledWith(
+      expect.objectContaining({ file: secondFile }),
+      2,
+    );
+    expect(await within(resultsSection).findByText("再試行")).toBeVisible();
+    expect(within(resultsSection).getByText("経験")).toBeVisible();
+    expect(
+      within(resultsSection).queryByRole("button", { name: "Retry processing page-two.jpg" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("returns a failed page to an actionable state when its retry fails", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockImplementation(
+      async (images: Array<{ id: string; file: File }>) => ({
+        ...successfulBatchResult,
+        images: successfulBatchResult.images.map((image, index) => ({
+          ...image,
+          file_name: images[index].file.name,
+          image_id: images[index].id,
+        })),
+      }),
+    );
+    extractBatchImage.mockImplementation(async (image: { id: string; file: File }, order: number) => ({
+      image_id: image.id,
+      file_name: image.file.name,
+      order,
+      status: "failed" as const,
+      error: { code: "image-processing-failed", message: "OCR service timed out." },
+    }));
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), [
+      createImageFile("page-one.jpg"),
+      createImageFile("page-two.jpg"),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    const retryButton = await screen.findByRole("button", {
+      name: "Retry processing page-two.jpg",
+    });
+    await user.click(retryButton);
+
+    expect(await screen.findByText("OCR service timed out.")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Retry processing page-two.jpg" }),
+    ).toBeEnabled();
   });
 
   it("opens matching source-page thumbnails from completed and failed reports", async () => {

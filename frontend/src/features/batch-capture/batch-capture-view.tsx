@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import {
+  extractBatchImage,
   extractBatchImagesSequentially,
+  summarizeBatchExtractionResults,
   type BatchExtractionProgress,
   type BatchExtractionResponse,
 } from "@/lib/batch-extraction-api";
@@ -52,6 +54,7 @@ export function BatchCaptureView() {
   const [extractionProgress, setExtractionProgress] = useState<BatchExtractionProgress | null>(null);
   const [extractionError, setExtractionError] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [retryingImageId, setRetryingImageId] = useState<string | null>(null);
   const [exportVocabularyItems, setExportVocabularyItems] = useState<ExportVocabularyBatchItem[]>([]);
   const previewUrlsRef = useRef(new Set<string>());
   const batchResultsRef = useRef<HTMLDivElement>(null);
@@ -140,6 +143,37 @@ export function BatchCaptureView() {
       );
     } finally {
       setIsExtracting(false);
+    }
+  }
+
+  async function handleRetryImage(imageId: string) {
+    if (isExtracting || retryingImageId || !batchResults) {
+      return;
+    }
+
+    const batchImage = batchImages.find((currentImage) => currentImage.id === imageId);
+    const failedImageResult = batchResults.images.find(
+      (imageResult) => imageResult.image_id === imageId && imageResult.status === "failed",
+    );
+    if (!batchImage || !failedImageResult) {
+      return;
+    }
+
+    setRetryingImageId(imageId);
+    try {
+      const retriedImageResult = await extractBatchImage(batchImage, failedImageResult.order);
+      setBatchResults((currentResults) => {
+        if (!currentResults) {
+          return currentResults;
+        }
+
+        const images = currentResults.images.map((imageResult) =>
+          imageResult.image_id === imageId ? retriedImageResult : imageResult,
+        );
+        return { images, summary: summarizeBatchExtractionResults(images) };
+      });
+    } finally {
+      setRetryingImageId(null);
     }
   }
 
@@ -332,7 +366,9 @@ export function BatchCaptureView() {
           <div ref={batchResultsRef} tabIndex={-1}>
             <BatchResults
               onVocabularyItemsChange={setExportVocabularyItems}
+              onRetryImage={handleRetryImage}
               results={batchResults}
+              retryingImageId={retryingImageId}
               sourceImages={batchImages}
             />
           </div>

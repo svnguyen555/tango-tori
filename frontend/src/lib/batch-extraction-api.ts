@@ -112,7 +112,9 @@ function processingError(error: unknown): BatchExtractionError {
   };
 }
 
-function summarizeBatch(images: BatchExtractionImageResult[]): BatchExtractionResponse["summary"] {
+export function summarizeBatchExtractionResults(
+  images: BatchExtractionImageResult[],
+): BatchExtractionResponse["summary"] {
   const successfulImages = images.filter(
     (image): image is Extract<BatchExtractionImageResult, { extraction: ImageExtraction }> =>
       image.status !== "failed",
@@ -169,6 +171,34 @@ async function extractOneImage(batchImage: SelectedBatchImage): Promise<SingleIm
   return body as SingleImageExtractionResponse;
 }
 
+export async function extractBatchImage(
+  batchImage: SelectedBatchImage,
+  order: number,
+): Promise<BatchExtractionImageResult> {
+  try {
+    const extraction = await extractOneImage(batchImage);
+    const status =
+      extraction.uncertain_region_count > 0 || extraction.unmatched_region_count > 0
+        ? "needs-review"
+        : "completed";
+    return {
+      image_id: batchImage.id,
+      file_name: extraction.file_name,
+      order,
+      status,
+      extraction,
+    };
+  } catch (error) {
+    return {
+      image_id: batchImage.id,
+      file_name: batchImage.file.name,
+      order,
+      status: "failed",
+      error: processingError(error),
+    };
+  }
+}
+
 function progressFor(
   batchImages: SelectedBatchImage[],
   statuses: ExtractionProgressStatus[],
@@ -198,32 +228,11 @@ export async function extractBatchImagesSequentially(
     statuses[index] = "processing";
     onProgress(progressFor(batchImages, statuses));
 
-    try {
-      const extraction = await extractOneImage(batchImage);
-      const status =
-        extraction.uncertain_region_count > 0 || extraction.unmatched_region_count > 0
-          ? "needs-review"
-          : "completed";
-      statuses[index] = status;
-      imageResults.push({
-        image_id: batchImage.id,
-        file_name: extraction.file_name,
-        order: index + 1,
-        status,
-        extraction,
-      });
-    } catch (error) {
-      statuses[index] = "failed";
-      imageResults.push({
-        image_id: batchImage.id,
-        file_name: batchImage.file.name,
-        order: index + 1,
-        status: "failed",
-        error: processingError(error),
-      });
-    }
+    const imageResult = await extractBatchImage(batchImage, index + 1);
+    statuses[index] = imageResult.status;
+    imageResults.push(imageResult);
     onProgress(progressFor(batchImages, statuses));
   }
 
-  return { summary: summarizeBatch(imageResults), images: imageResults };
+  return { summary: summarizeBatchExtractionResults(imageResults), images: imageResults };
 }

@@ -2,7 +2,11 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { extractBatchImagesSequentially } from "./batch-extraction-api";
+import {
+  extractBatchImage,
+  extractBatchImagesSequentially,
+  summarizeBatchExtractionResults,
+} from "./batch-extraction-api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -104,6 +108,94 @@ describe("extractBatchImagesSequentially", () => {
     expect(result.images[1]).toMatchObject({
       status: "failed",
       error: { message: "Unsupported image." },
+    });
+  });
+
+  it("reprocesses one failed image without changing its batch order", async () => {
+    const file = new File(["retry"], "retry-page.jpg", { type: "image/jpeg" });
+    const fetchMock = vi.fn().mockResolvedValue(successfulResponse("retry-page.jpg"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await extractBatchImage(
+      { id: "retry-image", file, previewUrl: "blob:retry", previewStatus: "ready" },
+      2,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      image_id: "retry-image",
+      file_name: "retry-page.jpg",
+      order: 2,
+      status: "completed",
+    });
+  });
+
+  it("returns a failed image result when a retry request is unsuccessful", async () => {
+    const file = new File(["retry"], "retry-page.jpg", { type: "image/jpeg" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: { message: "OCR service timed out." } }), {
+          status: 504,
+        }),
+      ),
+    );
+
+    const result = await extractBatchImage(
+      { id: "retry-image", file, previewUrl: "blob:retry", previewStatus: "ready" },
+      2,
+    );
+
+    expect(result).toEqual({
+      image_id: "retry-image",
+      file_name: "retry-page.jpg",
+      order: 2,
+      status: "failed",
+      error: { code: "image-processing-failed", message: "OCR service timed out." },
+    });
+  });
+
+  it("recalculates batch totals after a failed image succeeds on retry", () => {
+    const summary = summarizeBatchExtractionResults([
+      {
+        image_id: "completed-image",
+        file_name: "completed.jpg",
+        order: 1,
+        status: "completed",
+        extraction: {
+          detected_region_count: 1,
+          matched_region_count: 1,
+          uncertain_region_count: 0,
+          unmatched_region_count: 0,
+          region_matches: [],
+          warnings: [],
+        },
+      },
+      {
+        image_id: "retried-image",
+        file_name: "retried.jpg",
+        order: 2,
+        status: "needs-review",
+        extraction: {
+          detected_region_count: 2,
+          matched_region_count: 1,
+          uncertain_region_count: 1,
+          unmatched_region_count: 0,
+          region_matches: [],
+          warnings: [],
+        },
+      },
+    ]);
+
+    expect(summary).toEqual({
+      image_count: 2,
+      completed_image_count: 1,
+      needs_review_image_count: 1,
+      failed_image_count: 0,
+      detected_region_count: 3,
+      extracted_word_count: 0,
+      uncertain_region_count: 1,
+      unmatched_region_count: 0,
     });
   });
 });

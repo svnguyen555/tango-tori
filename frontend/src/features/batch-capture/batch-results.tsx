@@ -78,6 +78,8 @@ type BatchResultsProps = {
   results: BatchExtractionResponse;
   sourceImages: SelectedBatchImage[];
   onVocabularyItemsChange: (items: ExportVocabularyBatchItem[]) => void;
+  onRetryImage: (imageId: string) => void;
+  retryingImageId: string | null;
 };
 
 function createRegionId(imageId: string, regionIndex: number): string {
@@ -272,6 +274,8 @@ function createReviewState(
 
 function BatchResultsContent({
   onVocabularyItemsChange,
+  onRetryImage,
+  retryingImageId,
   results,
   sourceImages,
 }: BatchResultsProps) {
@@ -304,6 +308,26 @@ function BatchResultsContent({
   const viewingSourceImage = viewingSourceImageId
     ? sourceImagesById.get(viewingSourceImageId) ?? null
     : null;
+
+  useEffect(() => {
+    setImages((currentImages) =>
+      results.images.map((imageResult) => {
+        const currentImage = currentImages.find(
+          (image) => image.imageId === imageResult.image_id,
+        );
+
+        if (
+          !currentImage ||
+          currentImage.status === "failed" ||
+          imageResult.status === "failed"
+        ) {
+          return toEditableImageResult(imageResult);
+        }
+
+        return currentImage;
+      }),
+    );
+  }, [results]);
 
   useEffect(() => {
     if (viewingSourceImage) {
@@ -788,6 +812,7 @@ function BatchResultsContent({
       <ol className="mt-6 space-y-4">
         {images.map((imageResult) => {
           const isFailure = imageResult.status === "failed";
+          const isRetrying = retryingImageId === imageResult.imageId;
           const extractedWordCount = countExtractedWords(imageResult);
           const reviewItemCount = countReviewItems(imageResult);
           const sourceImage = sourceImagesById.get(imageResult.imageId);
@@ -835,9 +860,30 @@ function BatchResultsContent({
               </div>
 
               {isFailure ? (
-                <p className="mt-4 rounded-xl bg-[var(--error-soft)] p-3 text-sm leading-6 text-[var(--error)]">
-                  {imageResult.error?.message}
-                </p>
+                <div className="mt-4 rounded-xl bg-[var(--error-soft)] p-3">
+                  <p className="text-sm leading-6 text-[var(--error)]">
+                    {imageResult.error?.message}
+                  </p>
+                  <button
+                    aria-label={`Retry processing ${imageResult.fileName}`}
+                    className="mt-3 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[var(--error-line)] bg-white px-4 text-sm font-bold text-[var(--error)] transition hover:bg-[var(--error-soft)] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--error)]"
+                    disabled={isRetrying || retryingImageId !== null}
+                    onClick={() => onRetryImage(imageResult.imageId)}
+                    type="button"
+                  >
+                    {isRetrying ? (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="size-3 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
+                        />
+                        Retrying processing…
+                      </>
+                    ) : (
+                      "Retry processing"
+                    )}
+                  </button>
+                </div>
               ) : (
                 <>
                   <dl className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
@@ -1565,17 +1611,16 @@ function BatchResultsContent({
 
 export function BatchResults({
   onVocabularyItemsChange,
+  onRetryImage,
+  retryingImageId,
   results,
   sourceImages,
 }: BatchResultsProps) {
-  const resultKey = results.images
-    .map((image) => `${image.image_id}-${image.status}-${image.file_name}`)
-    .join("|");
-
   return (
     <BatchResultsContent
-      key={resultKey}
       onVocabularyItemsChange={onVocabularyItemsChange}
+      onRetryImage={onRetryImage}
+      retryingImageId={retryingImageId}
       results={results}
       sourceImages={sourceImages}
     />
