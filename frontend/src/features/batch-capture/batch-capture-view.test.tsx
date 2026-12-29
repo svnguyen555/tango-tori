@@ -371,6 +371,82 @@ describe("BatchCaptureView", () => {
     );
   });
 
+  it("opens matching source-page thumbnails from completed and failed reports", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockImplementation(
+      async (images: Array<{ id: string; file: File }>) => ({
+        ...successfulBatchResult,
+        images: successfulBatchResult.images.map((image, index) => ({
+          ...image,
+          file_name: images[index].file.name,
+          image_id: images[index].id,
+        })),
+      }),
+    );
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), [
+      createImageFile("page-one.jpg"),
+      createImageFile("page-two.jpg"),
+    ]);
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    const completedThumbnail = await screen.findByRole("button", {
+      name: "View source page for page-one.jpg",
+    });
+    expect(screen.getByRole("button", { name: "View source page for page-two.jpg" })).toBeVisible();
+    expect(screen.getByRole("img", { name: "Source page thumbnail for page-one.jpg" })).toHaveAttribute(
+      "src",
+      "blob:page-one.jpg",
+    );
+
+    await user.click(completedThumbnail);
+
+    const viewer = screen.getByRole("dialog", { name: "Source page for page-one.jpg" });
+    expect(within(viewer).getByRole("img", { name: "Source page for page-one.jpg" })).toHaveAttribute(
+      "src",
+      "blob:page-one.jpg",
+    );
+    const closeButton = within(viewer).getByRole("button", { name: "Close source page viewer" });
+    expect(closeButton).toHaveFocus();
+
+    await user.tab();
+    expect(closeButton).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog", { name: "Source page for page-one.jpg" })).not.toBeInTheDocument();
+    expect(completedThumbnail).toHaveFocus();
+  });
+
+  it("shows source-preview fallback text when a report image preview is unavailable", async () => {
+    const user = userEvent.setup();
+    extractBatchImagesSequentially.mockImplementation(
+      async (images: Array<{ id: string; file: File }>) => ({
+        ...successfulBatchResult,
+        images: successfulBatchResult.images.map((image, index) => ({
+          ...image,
+          file_name: images[index].file.name,
+          image_id: images[index].id,
+        })),
+      }),
+    );
+    render(<BatchCaptureView />);
+    await user.upload(getFileInput(), [
+      createImageFile("page-one.jpg"),
+      createImageFile("page-two.jpg"),
+    ]);
+    fireEvent.error(screen.getByRole("img", { name: "Preview of page-one.jpg" }));
+
+    await user.click(screen.getByRole("button", { name: "Extract highlighted words" }));
+
+    expect(await screen.findByText("Source preview unavailable")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "View source page for page-one.jpg" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View source page for page-two.jpg" })).toBeVisible();
+  });
+
   it("preserves original OCR text when a user corrects an extracted word", async () => {
     const user = userEvent.setup();
     extractBatchImagesSequentially.mockResolvedValue(reviewBatchResult);

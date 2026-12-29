@@ -333,6 +333,7 @@ export function BatchCaptureView() {
             <BatchResults
               onVocabularyItemsChange={setExportVocabularyItems}
               results={batchResults}
+              sourceImages={batchImages}
             />
           </div>
         ) : null}

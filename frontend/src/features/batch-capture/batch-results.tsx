@@ -2,6 +2,7 @@
 
 /** Shows editable extraction results inside each source page's existing report card. */
 
+import Image from "next/image";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type {
@@ -23,6 +24,7 @@ import {
   type VocabularySource,
 } from "@/lib/vocabulary-repository";
 
+import type { SelectedBatchImage } from "./batch-capture.types";
 import type { ExportVocabularyBatchItem } from "./export-vocabulary-batch";
 
 type ReviewStatus = "unreviewed" | "dismissed";
@@ -74,6 +76,7 @@ type EditableImageResult = {
 
 type BatchResultsProps = {
   results: BatchExtractionResponse;
+  sourceImages: SelectedBatchImage[];
   onVocabularyItemsChange: (items: ExportVocabularyBatchItem[]) => void;
 };
 
@@ -270,6 +273,7 @@ function createReviewState(
 function BatchResultsContent({
   onVocabularyItemsChange,
   results,
+  sourceImages,
 }: BatchResultsProps) {
   const [images, setImages] = useState<EditableImageResult[]>(() =>
     createReviewState(results),
@@ -289,7 +293,23 @@ function BatchResultsContent({
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [dictionaryLookupQueueVersion, setDictionaryLookupQueueVersion] = useState(0);
+  const [viewingSourceImageId, setViewingSourceImageId] = useState<string | null>(null);
+  const sourceImageTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const sourceImageCloseButtonRef = useRef<HTMLButtonElement | null>(null);
   const runningDictionaryLookupKeys = useRef(new Set<string>());
+  const sourceImagesById = useMemo(
+    () => new Map(sourceImages.map((sourceImage) => [sourceImage.id, sourceImage])),
+    [sourceImages],
+  );
+  const viewingSourceImage = viewingSourceImageId
+    ? sourceImagesById.get(viewingSourceImageId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (viewingSourceImage) {
+      sourceImageCloseButtonRef.current?.focus();
+    }
+  }, [viewingSourceImage]);
 
   useEffect(() => {
     void listSources()
@@ -391,6 +411,11 @@ function BatchResultsContent({
           : image,
       ),
     );
+  }
+
+  function closeSourceImageViewer() {
+    setViewingSourceImageId(null);
+    sourceImageTriggerRef.current?.focus();
   }
 
   async function saveVocabularyCard(imageId: string, match: EditableRegionMatch) {
@@ -765,12 +790,13 @@ function BatchResultsContent({
           const isFailure = imageResult.status === "failed";
           const extractedWordCount = countExtractedWords(imageResult);
           const reviewItemCount = countReviewItems(imageResult);
+          const sourceImage = sourceImagesById.get(imageResult.imageId);
           return (
             <li
               className="rounded-[1.5rem] border border-[var(--line)] bg-[var(--paper)] p-5"
               key={imageResult.imageId}
             >
-              <div>
+              <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[var(--muted)]">
                     Page {imageResult.order}
@@ -782,6 +808,30 @@ function BatchResultsContent({
                     {imageResult.fileName}
                   </h3>
                 </div>
+                {sourceImage?.previewStatus === "ready" ? (
+                  <button
+                    aria-label={`View source page for ${imageResult.fileName}`}
+                    className="relative size-16 shrink-0 overflow-hidden rounded-xl border border-[var(--line-strong)] bg-[var(--sage-soft)] shadow-sm transition hover:border-[var(--accent-dark)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                    onClick={(event) => {
+                      sourceImageTriggerRef.current = event.currentTarget;
+                      setViewingSourceImageId(imageResult.imageId);
+                    }}
+                    type="button"
+                  >
+                    <Image
+                      alt={`Source page thumbnail for ${imageResult.fileName}`}
+                      className="object-cover"
+                      fill
+                      sizes="64px"
+                      src={sourceImage.previewUrl}
+                      unoptimized
+                    />
+                  </button>
+                ) : sourceImage ? (
+                  <p className="max-w-32 text-right text-xs leading-5 text-[var(--muted)]">
+                    Source preview unavailable
+                  </p>
+                ) : null}
               </div>
 
               {isFailure ? (
@@ -1394,6 +1444,64 @@ function BatchResultsContent({
           );
         })}
       </ol>
+      {viewingSourceImage ? (
+        <div
+          aria-label={`Source page for ${viewingSourceImage.file.name}`}
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[color:rgba(40,51,45,0.72)] p-4 sm:p-8"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              closeSourceImageViewer();
+            }
+            if (event.key === "Tab") {
+              event.preventDefault();
+              sourceImageCloseButtonRef.current?.focus();
+            }
+          }}
+          role="dialog"
+        >
+          <div className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-[1.5rem] bg-[var(--paper)] shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-[var(--line)] p-4 sm:p-5">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[var(--muted)]">Source page</p>
+                <h3
+                  className="truncate text-lg font-bold text-[var(--ink)]"
+                  title={viewingSourceImage.file.name}
+                >
+                  {viewingSourceImage.file.name}
+                </h3>
+              </div>
+              <button
+                aria-label="Close source page viewer"
+                className="grid size-11 shrink-0 place-items-center rounded-xl border border-[var(--line)] bg-white text-[var(--ink)] transition hover:border-[var(--line-strong)] hover:bg-[var(--background)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-dark)]"
+                onClick={closeSourceImageViewer}
+                ref={sourceImageCloseButtonRef}
+                type="button"
+              >
+                <svg aria-hidden="true" className="size-5" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="m7 7 10 10M17 7 7 17"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeWidth="2"
+                  />
+                </svg>
+              </button>
+            </div>
+            <div className="min-h-0 overflow-auto bg-[var(--background)] p-3 sm:p-5">
+              <Image
+                alt={`Source page for ${viewingSourceImage.file.name}`}
+                className="mx-auto h-auto max-w-full rounded-lg"
+                height={1600}
+                sizes="(max-width: 639px) calc(100vw - 48px), min(80vw, 1024px)"
+                src={viewingSourceImage.previewUrl}
+                unoptimized
+                width={1200}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
       {summary.extractedWordCount > 0 ? (
         <section
           aria-labelledby="batch-source-heading"
@@ -1458,6 +1566,7 @@ function BatchResultsContent({
 export function BatchResults({
   onVocabularyItemsChange,
   results,
+  sourceImages,
 }: BatchResultsProps) {
   const resultKey = results.images
     .map((image) => `${image.image_id}-${image.status}-${image.file_name}`)
@@ -1468,6 +1577,7 @@ export function BatchResults({
       key={resultKey}
       onVocabularyItemsChange={onVocabularyItemsChange}
       results={results}
+      sourceImages={sourceImages}
     />
   );
 }
